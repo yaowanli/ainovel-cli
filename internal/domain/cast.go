@@ -29,10 +29,33 @@ type CastIntro struct {
 	BriefRole string `json:"brief_role"`
 }
 
+// CastSource 是 ProjectCast 唯一需要的接纳记录切片。
+//
+// 刻意不接收 ChapterRecord：那条记录带完整正文（3-5k runes/章），
+// 而配角投影只用到章节号与两个角色字段。让 store 传整条记录会导致
+// BuildCast 为了几十字节的 Facts 去读几百 KB 正文，长篇下每章都要重读全库。
+type CastSource struct {
+	Chapter    int
+	Characters []string
+	CastIntros []CastIntro
+}
+
+// NewCastSource 从接纳记录抽取配角投影所需的最小切片。
+//
+// 切片做了拷贝：投影会被 store 长期缓存，若与调用方持有的记录共享底层数组，
+// 任何一方就地改元素都会污染缓存。元素是短字符串，拷贝成本可忽略。
+func NewCastSource(record ChapterRecord) CastSource {
+	return CastSource{
+		Chapter:    record.Chapter,
+		Characters: slices.Clone(record.Facts.Characters),
+		CastIntros: slices.Clone(record.Facts.CastIntros),
+	}
+}
+
 // ProjectCast 从接纳记录重建配角视图。records 的输入顺序不影响结果。
-func ProjectCast(records []ChapterRecord, characters []Character) []CastEntry {
+func ProjectCast(records []CastSource, characters []Character) []CastEntry {
 	records = slices.Clone(records)
-	slices.SortFunc(records, func(a, b ChapterRecord) int { return a.Chapter - b.Chapter })
+	slices.SortFunc(records, func(a, b CastSource) int { return a.Chapter - b.Chapter })
 
 	core := make(map[string]bool)
 	for _, character := range characters {
@@ -45,11 +68,11 @@ func ProjectCast(records []ChapterRecord, characters []Character) []CastEntry {
 	entries := make(map[string]*CastEntry)
 	for _, record := range records {
 		intros := make(map[string]string)
-		for _, intro := range record.Facts.CastIntros {
+		for _, intro := range record.CastIntros {
 			intros[intro.Name] = intro.BriefRole
 		}
 		seen := make(map[string]bool)
-		for _, name := range record.Facts.Characters {
+		for _, name := range record.Characters {
 			if name == "" || core[name] || seen[name] {
 				continue
 			}

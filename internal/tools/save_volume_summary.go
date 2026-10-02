@@ -50,10 +50,10 @@ func (t *SaveVolumeSummaryTool) Execute(_ context.Context, args json.RawMessage)
 		KeyEvents []string `json:"key_events"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
-		return nil, fmt.Errorf("invalid args: %w", err)
+		return nil, fmt.Errorf("invalid args: %w: %w", errs.ErrToolArgs, err)
 	}
 	if a.Volume <= 0 {
-		return nil, fmt.Errorf("volume must be > 0")
+		return nil, fmt.Errorf("volume must be > 0: %w", errs.ErrToolArgs)
 	}
 	if strings.TrimSpace(a.Title) == "" || strings.TrimSpace(a.Summary) == "" {
 		return nil, fmt.Errorf("title and summary are required: %w", errs.ErrToolArgs)
@@ -85,7 +85,7 @@ func (t *SaveVolumeSummaryTool) Execute(_ context.Context, args json.RawMessage)
 		domain.VolumeScope(a.Volume), "volume_summary",
 		fmt.Sprintf("summaries/vol-v%02d.json", a.Volume),
 	); err != nil {
-		return nil, fmt.Errorf("checkpoint volume summary: %w", err)
+		return nil, fmt.Errorf("checkpoint volume summary: %w: %w", errs.ErrStoreWrite, err)
 	}
 
 	result := map[string]any{"saved": true, "type": "volume_summary", "volume": a.Volume}
@@ -94,7 +94,7 @@ func (t *SaveVolumeSummaryTool) Execute(_ context.Context, args json.RawMessage)
 	// 与 commit_chapter 同一模式；谓词见 commit_chapter.go 的 layeredComplete）。
 	complete, err := ReconcileLayeredCompletion(t.store)
 	if err != nil {
-		return nil, fmt.Errorf("reconcile book completion: %w", err)
+		return nil, fmt.Errorf("reconcile book completion: %w: %w", errs.ErrStoreWrite, err)
 	}
 	if complete {
 		result["book_complete"] = true

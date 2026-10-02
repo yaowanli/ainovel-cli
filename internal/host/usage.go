@@ -723,15 +723,6 @@ func (t *UsageTracker) resolveCost(modelName string, u agentcore.Usage) (cost, s
 	return 0, 0, false
 }
 
-// agentRoleName 把 subagent 名字归一到 role 名。
-// architect_short/mid/long 都归到 architect；其他原样返回。
-func agentRoleName(agentName string) string {
-	if strings.HasPrefix(agentName, "architect_") {
-		return "architect"
-	}
-	return agentName
-}
-
 // computeCost 按 $/1M tokens 单价计算本次调用的美元开销。
 //
 // 语义前提（由 litellm 各 provider 统一保证，参见 anthropic.go / bedrock.go /

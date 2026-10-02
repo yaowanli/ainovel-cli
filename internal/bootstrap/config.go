@@ -221,7 +221,8 @@ type Config struct {
 	// 兼容回退。仅影响压缩阈值，不改变 LLM API 实际请求长度。
 	ContextWindow int `json:"context_window,omitempty"`
 
-	// Budget 单本书的成本预算政策；book_usd > 0 才启用。
+	// Budget 单本书的成本预算政策。默认启用，上限 DefaultBookUSD；
+	// 写 budget.unlimited: true 才关闭熔断。
 	Budget BudgetConfig `json:"budget,omitzero"`
 
 	// Notify 无人值守告警配置；缺省启用（system 通道兜底）。
@@ -234,14 +235,39 @@ type Config struct {
 
 // BudgetConfig 是用户对单本书钱包的政策声明。越线停机等同于用户在那一刻
 // 手动 Abort——Host 只代为执行，不评估模型行为（架构 §10 合宪边界）。
+//
+// 默认启用熔断（DefaultBookUSD）。默认安装下没有熔断意味着挂机时长任务时
+// 单次越界没有上界：writer 单章 MaxTurns=30 × MaxRetries=7，配置错了或
+// 模型陷入反复自愈时都是无上限的。默认上限给得足够宽松，只拦病态情况，
+// 不拦正常长篇；要真正不限，显式写 unlimited。
 type BudgetConfig struct {
-	BookUSD   float64 `json:"book_usd,omitempty"`   // 必填才启用；0/缺省 = 不限
+	BookUSD   float64 `json:"book_usd,omitempty"`   // 上限；0/缺省 = DefaultBookUSD
+	Unlimited bool    `json:"unlimited,omitempty"`  // true = 显式关闭熔断（唯一合法的不限方式）
 	WarnRatio float64 `json:"warn_ratio,omitempty"` // 告警水位，默认 0.8
 	HardStop  bool    `json:"hard_stop,omitempty"`  // true=越线立即停；默认等当前子代理任务结束
 }
 
-// Enabled 返回预算政策是否启用。
-func (b BudgetConfig) Enabled() bool { return b.BookUSD > 0 }
+// DefaultBookUSD 是未显式配置时的单本书成本上限（美元）。
+//
+// 取 50 的理由：正常一本长篇在主流模型上的量级远低于此，宽松到不会打断
+// 常规运行；但配合 30 轮 × 7 次重试的病态循环足以构成实质熔断。
+// 真正的量级差异（本地免费模型 / 长篇 / 前沿模型）用 book_usd 覆盖即可，
+// 成本上限本来就是逐书政策。
+const DefaultBookUSD = 50.0
+
+// EffectiveLimit 返回生效的成本上限。Unlimited 时返回 0 表示不限。
+func (b BudgetConfig) EffectiveLimit() float64 {
+	if b.Unlimited {
+		return 0
+	}
+	if b.BookUSD > 0 {
+		return b.BookUSD
+	}
+	return DefaultBookUSD
+}
+
+// Enabled 返回预算政策是否启用。默认启用，除非显式 unlimited。
+func (b BudgetConfig) Enabled() bool { return !b.Unlimited }
 
 // NotifyConfig 无人值守告警通道配置。
 type NotifyConfig struct {
@@ -338,8 +364,13 @@ func (c *Config) ValidateBase() error {
 	if c.Budget.BookUSD < 0 {
 		return fmt.Errorf("budget.book_usd must be >= 0: %w", errs.ErrConfig)
 	}
-	if c.Budget.Enabled() && (c.Budget.WarnRatio <= 0 || c.Budget.WarnRatio >= 1) {
-		return fmt.Errorf("budget.warn_ratio must be in (0, 1): %w", errs.ErrConfig)
+	if c.Budget.Unlimited && c.Budget.BookUSD > 0 {
+		return fmt.Errorf("budget.unlimited 与 budget.book_usd 不能同时设置: %w", errs.ErrConfig)
+	}
+	// 0 = 未设置，由 FillDefaults 填 0.8。校验必须容忍 0：模型配置热更新等路径
+	// 直接校验用户草稿而不先 FillDefaults，把"未设置"当成非法会拒掉正常配置。
+	if c.Budget.WarnRatio < 0 || c.Budget.WarnRatio >= 1 {
+		return fmt.Errorf("budget.warn_ratio must be in [0, 1) or unset: %w", errs.ErrConfig)
 	}
 
 	// 校验告警配置

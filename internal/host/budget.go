@@ -56,7 +56,7 @@ func NewBudgetSentinel(cfg bootstrap.BudgetConfig, costNow func() float64, abort
 		return nil
 	}
 	return &BudgetSentinel{
-		limit:     cfg.BookUSD,
+		limit:     cfg.EffectiveLimit(),
 		warnRatio: cfg.WarnRatio,
 		hardStop:  cfg.HardStop,
 		costNow:   costNow,

@@ -8,6 +8,7 @@ import (
 
 	"github.com/voocel/agentcore"
 	"github.com/voocel/ainovel-cli/internal/models"
+	storepkg "github.com/voocel/ainovel-cli/internal/store"
 )
 
 func TestUsageTrackerReplaySessionsReadsWorkerLogs(t *testing.T) {
@@ -16,12 +17,10 @@ func TestUsageTrackerReplaySessionsReadsWorkerLogs(t *testing.T) {
 	if err := os.MkdirAll(sessionsDir, 0o755); err != nil {
 		t.Fatalf("mkdir sessions: %v", err)
 	}
-	rec := sessionRecord{
-		Role: agentcore.RoleAssistant,
-		Usage: &agentcore.Usage{
-			Input: 1200, Output: 300, CacheRead: 800,
-		},
-		Meta: &sessionRecordMeta{Provider: "openrouter", Model: "test-model"},
+	rec := map[string]any{
+		"role":  string(agentcore.RoleAssistant),
+		"usage": agentcore.Usage{Input: 1200, Output: 300, CacheRead: 800},
+		"_meta": map[string]any{"provider": "openrouter", "model": "test-model"},
 	}
 	data, err := json.Marshal(rec)
 	if err != nil {
@@ -33,7 +32,7 @@ func TestUsageTrackerReplaySessionsReadsWorkerLogs(t *testing.T) {
 	}
 
 	tk := NewUsageTracker(nil, nil)
-	n, err := tk.ReplaySessions(dir)
+	n, err := tk.ReplaySessions(storepkg.NewStore(dir))
 	if err != nil {
 		t.Fatalf("ReplaySessions: %v", err)
 	}
@@ -43,6 +42,44 @@ func TestUsageTrackerReplaySessionsReadsWorkerLogs(t *testing.T) {
 	_, input, output, cacheRead, _ := tk.Totals()
 	if input != 1200 || output != 300 || cacheRead != 800 {
 		t.Fatalf("replayed totals = input:%d output:%d cache:%d", input, output, cacheRead)
+	}
+}
+
+// 回填必须按 agent 名归一到 role：architect_short/mid/long 合并为 architect，
+// 否则同一类工作会被拆成三个成本桶。
+func TestUsageTrackerReplayGroupsArchitectSubagents(t *testing.T) {
+	dir := t.TempDir()
+	sessionsDir := filepath.Join(dir, "meta", "sessions", "agents")
+	if err := os.MkdirAll(sessionsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, out := range map[string]int{
+		"architect_short-001.jsonl": 100,
+		"architect_long-001.jsonl":  200,
+		"writer-ch01.jsonl":         300,
+	} {
+		line, _ := json.Marshal(map[string]any{
+			"role":  string(agentcore.RoleAssistant),
+			"usage": agentcore.Usage{Input: 10, Output: out},
+		})
+		if err := os.WriteFile(filepath.Join(sessionsDir, name), append(line, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	tk := NewUsageTracker(nil, nil)
+	if _, err := tk.ReplaySessions(storepkg.NewStore(dir)); err != nil {
+		t.Fatal(err)
+	}
+	byRole := make(map[string]int)
+	for _, a := range tk.PerAgent() {
+		byRole[a.Role] = a.Output
+	}
+	if byRole["architect"] != 300 {
+		t.Errorf("architect 汇总输出应为 100+200=300，实际 %d", byRole["architect"])
+	}
+	if byRole["writer"] != 300 {
+		t.Errorf("writer 输出应为 300，实际 %d", byRole["writer"])
 	}
 }
 

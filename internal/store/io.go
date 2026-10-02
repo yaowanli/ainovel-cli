@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -35,15 +36,20 @@ func (io *IO) ReadFileUnlocked(rel string) ([]byte, error) {
 
 func (io *IO) WriteFileUnlocked(rel string, data []byte) error {
 	p := io.path(rel)
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	dir := filepath.Dir(p)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(p), filepath.Base(p)+".tmp-*")
+	tmp, err := os.CreateTemp(dir, filepath.Base(p)+".tmp-*")
 	if err != nil {
 		return err
 	}
 	tmpPath := tmp.Name()
-	defer func() { _ = os.Remove(tmpPath) }()
+	defer func() {
+		if err := os.Remove(tmpPath); err != nil && !os.IsNotExist(err) {
+			slog.Debug("清理临时文件失败", "module", "store.io", "path", tmpPath, "err", err)
+		}
+	}()
 
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
@@ -60,7 +66,30 @@ func (io *IO) WriteFileUnlocked(rel string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpPath, p)
+	if err := os.Rename(tmpPath, p); err != nil {
+		return err
+	}
+	// 落盘的是目录项，不 sync 目录的话断电可能出现"数据已写但目录项丢失"，
+	// 表现为新文件消失且旧文件也不在。tmp.Sync 只保证文件数据，不保证 rename 可见。
+	// 失败不向上传播：rename 已成功，文件内容就在那里，报错反而会让调用方重试。
+	if err := syncDir(dir); err != nil {
+		slog.Debug("sync 目录失败，rename 可能未在崩溃后持久", "module", "store.io", "dir", dir, "err", err)
+	}
+	return nil
+}
+
+// syncDir fsync 目录项，使 rename 结果对崩溃恢复可见。
+// 部分平台/文件系统不支持对目录 Sync（如 Windows 卷），调用方按 best-effort 处理。
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	if err := d.Sync(); err != nil {
+		_ = d.Close()
+		return err
+	}
+	return d.Close()
 }
 
 func (io *IO) ReadJSON(rel string, v any) error {
@@ -170,4 +199,28 @@ func (io *IO) EnsureDirs(dirs []string) error {
 		}
 	}
 	return nil
+}
+
+// Stamp 是文件的廉价指纹，用于内存缓存失效判断（mtime + size）。
+type Stamp struct {
+	ModTimeUnixNano int64
+	Size            int64
+	Exists          bool
+}
+
+// StatUnlocked 取文件指纹，不读内容。文件不存在时返回 Exists=false 而非报错，
+// 供调用方区分"未写过"与"读失败"。
+func (io *IO) StatUnlocked(rel string) Stamp {
+	info, err := os.Stat(io.path(rel))
+	if err != nil {
+		return Stamp{}
+	}
+	return Stamp{ModTimeUnixNano: info.ModTime().UnixNano(), Size: info.Size(), Exists: true}
+}
+
+// Stat 取文件指纹。
+func (io *IO) Stat(rel string) Stamp {
+	io.mu.RLock()
+	defer io.mu.RUnlock()
+	return io.StatUnlocked(rel)
 }

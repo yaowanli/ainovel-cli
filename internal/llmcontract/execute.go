@@ -71,18 +71,34 @@ type Request[T any] struct {
 	Validate     func(*T) error
 	Agent        string
 	Hooks        Hooks
+	// MaxCorrections 覆盖本次调用的自愈轮数上限，0 表示 DefaultMaxCorrections。
+	MaxCorrections int
 }
+
+// DefaultMaxCorrections 是自愈轮数上限。
+//
+// 每轮自愈都会把模型原始输出与纠正提示追加进 messages，因此无上限的自愈循环有两个
+// 后果：单次调用的 token 成本无界增长，以及一个持续违约的模型能让整个流程永远跑不完
+// （只有 context 能停）。6 轮足以覆盖"格式没对齐""漏填字段"这类可自愈偏差；真正的
+// 契约缺陷应该在这里暴露成 Failure，让调用方按 Kind 分流，而不是继续烧钱。
+const DefaultMaxCorrections = 6
 
 const promptCorrection = "上面的输出不符合 JSON Schema。请根据错误修正，并只输出完整 JSON 对象，不要解释或 Markdown 围栏。"
 const semanticCorrection = "上面的 JSON 结构合法但字段取值未通过业务校验。请根据错误修正，并重新输出完整 JSON 对象。"
 
 // Execute 统一完成协议选择、提示词准备、请求重试、停止原因分类、Schema/DTO
 // 解码和业务反馈自愈。prompt 模式的格式/Schema 错误以及两种模式的业务错误会
-// 持续反馈给模型，直到成功或 context 结束；原生契约违约会立即暴露。
+// 反馈给模型重试，直到成功、达到 MaxCorrections 上限或 context 结束；
+// 原生契约违约会立即暴露。
 func Execute[T any](ctx context.Context, model llmretry.Generator, req Request[T]) (T, error) {
 	var zero T
 	if model == nil {
 		return zero, &Failure{Kind: FailureProtocol, Contract: req.Contract.Name, Err: errors.New("模型未配置")}
+	}
+
+	maxCorrections := req.MaxCorrections
+	if maxCorrections <= 0 {
+		maxCorrections = DefaultMaxCorrections
 	}
 
 	schemaOptions, resolution := Plan(model, req.Contract)
@@ -171,6 +187,15 @@ func Execute[T any](ctx context.Context, model llmretry.Generator, req Request[T
 		correction := Correction{Attempt: attempt, Layer: layer, Mode: resolution.Mode, Raw: raw, Err: cause}
 		if req.Hooks.Correction != nil {
 			req.Hooks.Correction(correction)
+		}
+		if attempt > maxCorrections {
+			return zero, &Failure{
+				Kind:     FailureContract,
+				Contract: req.Contract.Name,
+				Raw:      raw,
+				Err: fmt.Errorf("自愈 %d 轮后仍未满足契约（最后一轮 %s 层）: %w",
+					maxCorrections, layer, cause),
+			}
 		}
 		hint := promptCorrection
 		if layer == "semantic" {

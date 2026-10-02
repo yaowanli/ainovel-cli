@@ -1,2 +1,22 @@
+# 运行日志（stdout/stderr 重定向而来）
 .server.log
 .sse.log
+
+# 项目级配置目录：镜像全局 ~/.ainovel/，内含 providers.*.api_key 等凭证。
+# 绝不能入库。
+.ainovel/
+
+# 运行期产物
+output/
+workspace/
+bin/
+dist/
+
+# 测试与覆盖率
+*.out
+coverage.html
+
+# 编辑器与系统文件
+.DS_Store
+.idea/
+.vscode/

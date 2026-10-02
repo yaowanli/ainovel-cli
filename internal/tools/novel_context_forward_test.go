@@ -81,13 +81,14 @@ func TestForwardContinuityInjectedDuringReworkPass(t *testing.T) {
 	if !strings.Contains(entries[0], "标题2") {
 		t.Fatalf("条目应带后续章标题：%q", entries[0])
 	}
-	note, _ := fc["note"].(string)
-	if !strings.Contains(note, "已定稿") || !strings.Contains(note, "第 1 章") {
-		t.Fatalf("note 应说明后续章不可改、且是针对第 1 章：%q", note)
-	}
 	locked, _ := fc["locked_chapters"].([]string)
 	if len(locked) != 2 || locked[0] != "2" || locked[1] != "3" {
 		t.Fatalf("locked_chapters 应为 [2 3]，实际 %v", locked)
+	}
+	// 返回体只放事实。"不得与其冲突 / 冲突报 issues"的约束在 writer.md
+	// 「重写与打磨」里，不作为 note 混进事实数据。
+	if _, ok := fc["note"]; ok {
+		t.Error("forward_continuity 不应再夹带 note 指令")
 	}
 }
 

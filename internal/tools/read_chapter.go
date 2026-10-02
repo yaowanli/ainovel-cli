@@ -146,11 +146,13 @@ func (t *ReadChapterTool) Execute(_ context.Context, args json.RawMessage) (json
 		return nil, fmt.Errorf("read chapter %d: %w", a.Chapter, err)
 	}
 	if content == "" {
+		// exists=false 是正常状态而非错误：首章没有草稿、未定稿章没有终稿都属此列，
+		// Writer 协议依赖它判断走"新写"还是"回读"。返回体只放事实，
+		// 字段含义见 writer.md「上下文容器」。
 		return json.Marshal(map[string]any{
 			"chapter": a.Chapter,
 			"source":  a.Source,
 			"exists":  false,
-			"hint":    "请求的来源中没有该章节；如需读取另一来源，请明确指定 source",
 		})
 	}
 

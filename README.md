@@ -71,6 +71,10 @@
 
 每一步"下一个派谁"由 Engine 的 Route 决策表按 Store 事实推导（万级组合穷举测试钉死），不消耗任何 LLM 调用。
 
+指令只走一个载体：`assets/prompts/*.md`。工具返回 JSON 只放事实，行为约束写在各 Worker 的
+系统提示词里——这样提示词可被覆盖、可做 eval A/B、可集中审阅，模型也不会在事实数据里
+读到针对自己的命令。
+
 Writer 按固定顺序完成每章（写作内容完全自主，工具调用顺序严格）：
 
 1. `novel_context` — 加载上下文（前情摘要、伏笔、角色状态、风格规则、相关章节推荐）
@@ -173,6 +177,7 @@ steering  -> writing / reviewing / rewriting / polishing / steering
 - **分层摘要** — 近处用章摘要，中距离用弧摘要，远处用卷摘要，层层压缩不丢信息
 - **相关章节推荐** — 每章写作时从伏笔、角色出场、状态变化、关系四个维度反查历史章节，推荐 Writer 按需回读
 - **下一章预告** — 加载下一章大纲，帮 Writer 设计章末钩子和伏笔衔接
+- **全程参考走缓存前缀** — 去 AI 味判据、时代称谓表这类与章节号无关的静态资料挂在系统提示词上，不随每章重发；随章节推进要撤出的写作教程才放进 `novel_context` 返回
 - **弧边界检测** — 自动识别弧/卷结束，触发评审、摘要生成和下一弧/卷展开
 
 #### 上下文压缩管线
@@ -181,9 +186,11 @@ steering  -> writing / reviewing / rewriting / polishing / steering
 
 ```
 ToolResultMicrocompact → LightTrim → StoreSummaryCompact → FullSummary
-     清理旧工具结果        截断长文本      store 零 LLM 压缩      LLM 摘要兜底
+     清理旧工具结果        截断超长文本    store 零 LLM 压缩      LLM 摘要兜底
 ```
 
+- **ToolResultMicrocompact** — 清理旧工具结果。Architect/Editor 只清 `novel_context`（落盘数据可随时重读）；Writer 清全部（正文被清后可重新拉取）
+- **LightTrim** — 零成本截断超长文本块，只留头尾。它让真正需要重建上下文的后两级少触发、少花钱
 - **StoreSummaryCompact** — Writer 专用，用 store 中已有的章节摘要、角色快照、伏笔台账直接替换旧消息，零 LLM 开销
 - **FullSummary 小说定制** — Writer 使用面向叙事连续性的摘要提示词，明确要求保留角色状态、伏笔线索、审稿待修项、风格锚点
 - **压缩后恢复包** — FullSummary 后自动注入当前章节计划、大纲和角色快照，防止 Writer 压缩后"失忆"
@@ -336,6 +343,31 @@ Provider 详情中的 API Key 与 Base URL 支持原位编辑，已有 Key 只�
 `providers.<name>.api` 仅对 `type: "openai"` 或内置 `openai` 生效，用于选择 OpenAI 协议 endpoint：`chat`（默认，`base_url + /chat/completions`）或 `responses`（`base_url + /responses`）。`base_url` 若已包含路径（如火山方舟的 `/api/v3`），该路径会原样保留；只填写域名时默认使用 OpenAI 的 `/v1`。Codex 类代理通常需要配置为 `responses`。
 
 `providers.<name>.extra` 为 provider 级配置，会传给底层 HTTP 客户端，适合配置 `user_agent`、`headers`、`anthropic_beta` 等代理识别字段；`providers.<name>.extra_body` 才是请求体扩展参数，两者不要混用。
+
+### 成本预算
+
+单本书的挂机保险丝。**默认启用**：不写 `budget` 段也生效，上限 50 美元。
+
+```jsonc
+{
+  "budget": {
+    "book_usd": 50,       // 上限；省略或显式写 0 都按 50 处理
+    "warn_ratio": 0.8,    // 告警水位，取值 [0, 1)，省略即 0.8
+    "hard_stop": false,   // true = 越线立即停；默认等当前子代理任务结束
+    // "unlimited": true   // 唯一合法的关闭方式
+  }
+}
+```
+
+累计花费达到 `book_usd × warn_ratio` 时告警但不停机；达到 100% 时在**当前子代理任务结束后**优雅停机（`hard_stop: true` 则越线立即停）。停机后上调 `book_usd` 即可恢复续跑，不需要重开书。
+
+**为什么默认不是"不限"**：默认安装下没有熔断，意味着挂机长任务时单次越界没有上界——writer 单章 `MaxTurns=30` × `MaxRetries=7`，配置写错或模型陷入反复自愈时都是无上限的。50 美元对一本常规长篇宽松到不会被打断，只拦病态循环；真正的量级差异（本地免费模型 / 超长篇 / 前沿模型）用 `book_usd` 覆盖即可，成本上限本来就是逐书政策。
+
+**要彻底关闭熔断必须显式写 `budget.unlimited: true`**。它与 `book_usd` 互斥——同时设置会被配置校验直接拒绝，避免出现"到底哪个生效"的静默歧义。
+
+> ⚠️ 自定义模型如果在模型注册表里查不到价格、且 provider 也不自报 `cost`，累计成本恒为 0，预算形同虚设。这种情况请确认 provider 会透传 usage。
+
+预算状态只单向递进（正常 → 已告警 → 待停机 → 已停机），每次迁移恰好触发一次副作用，不回退。上调预算等于重新授权，需要改配置后重启或新建 Host 实例，不在本实例内回退状态。
 
 ## 诊断报告
 

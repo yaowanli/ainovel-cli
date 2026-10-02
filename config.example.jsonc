@@ -118,14 +118,23 @@
   // 高于模型注册表和 200k 默认值。仅影响压缩阈值，不改变 API 实际请求长度。
   // "context_window": 300000
 
-  // 可选。单本书（output 目录）的成本预算，挂机保险丝。book_usd > 0 才启用。
-  // 累计花费达到 warn_ratio 时告警不停机；达到 100% 在当前子代理任务结束后
-  // 优雅停机（hard_stop=true 则越线立即停）。停机后上调 book_usd 即可恢复续跑。
+  // 单本书（output 目录）的成本预算，挂机保险丝。
+  // **默认启用**：不写这段也生效，上限 50 美元。默认安装下没有熔断意味着挂机
+  // 长任务时单次越界没有上界（writer 单章 MaxTurns=30 × MaxRetries=7，
+  // 模型陷入反复自愈时同样无上限），且上游正在收紧强制 usage 上报。
+  // 50 对常规长篇宽松到不会被打断，只拦病态循环；要真正不限必须显式写 unlimited。
+  //
+  // 累计花费达到 book_usd × warn_ratio 时告警不停机；达到 100% 在当前子代理
+  // 任务结束后优雅停机（hard_stop=true 则越线立即停）。停机后上调 book_usd
+  // 即可恢复续跑。
   // 注意：自定义模型若注册表查不到价格且 provider 不自报 cost，预算形同虚设。
+  //
   // "budget": {
-  //   "book_usd": 50,
-  //   "warn_ratio": 0.8,
-  //   "hard_stop": false
+  //   "book_usd": 50,        // 上限；省略即 50。显式写 0 也按 50 处理
+  //   "warn_ratio": 0.8,     // 告警水位，取值 [0, 1)，省略即 0.8
+  //   "hard_stop": false,    // true = 越线立即停
+  //   // "unlimited": true    // 唯一合法的关闭方式。与 book_usd 互斥，
+  //                          // 同时设置会被配置校验拒绝。
   // },
 
   // 可选。无人值守告警，缺省启用（Windows 通知 / macOS osascript / Linux notify-send）。

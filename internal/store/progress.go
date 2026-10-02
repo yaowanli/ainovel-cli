@@ -667,3 +667,26 @@ func normalizePendingRewrites(chapters, completed []int) ([]int, error) {
 	}
 	return normalized, nil
 }
+
+// LegacyProgress 是 v1 格式 meta/progress.json 中唯一被迁移逻辑消费的历史字段。
+type LegacyProgress struct {
+	NovelName string `json:"novel_name"`
+}
+
+// LoadLegacyProgress 读取 v1 格式的 meta/progress.json，仅供项目升级使用。
+// 文件不存在时返回 nil。
+//
+// 为什么放在 store 层：v1 的磁盘布局（字段名、路径）是 store 的实现细节。
+// 迁移层只需要"旧书名是什么"，不该知道要拼 meta/progress.json 再自己反序列化。
+func (s *ProgressStore) LoadLegacyProgress() (*LegacyProgress, error) {
+	s.io.mu.RLock()
+	defer s.io.mu.RUnlock()
+	var legacy LegacyProgress
+	if err := s.io.ReadJSONUnlocked("meta/progress.json", &legacy); err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &legacy, nil
+}

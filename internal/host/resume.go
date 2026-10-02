@@ -1,11 +1,8 @@
 package host
 
 import (
-	"encoding/json"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/voocel/ainovel-cli/internal/domain"
@@ -75,21 +72,15 @@ func migrateLegacyBook(st *storepkg.Store) error {
 }
 
 func loadLegacyBook(st *storepkg.Store) (*domain.BookMetadata, error) {
-	data, err := os.ReadFile(filepath.Join(st.Dir(), "meta", "progress.json"))
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
+	legacy, err := st.Progress.LoadLegacyProgress()
 	if err != nil {
 		return nil, fmt.Errorf("读取旧作品进度: %w", err)
 	}
-	var legacy struct {
-		NovelName string `json:"novel_name"`
+	if legacy == nil {
+		return nil, nil
 	}
-	if err := json.Unmarshal(data, &legacy); err != nil {
-		return nil, fmt.Errorf("解析旧作品进度: %w", err)
-	}
-	legacy.NovelName = strings.TrimSpace(legacy.NovelName)
-	if legacy.NovelName == "" {
+	novelName := strings.TrimSpace(legacy.NovelName)
+	if novelName == "" {
 		return nil, nil
 	}
 	premise, err := st.Outline.LoadPremise()
@@ -100,8 +91,8 @@ func loadLegacyBook(st *storepkg.Store) (*domain.BookMetadata, error) {
 	if title == "" {
 		return nil, fmt.Errorf("旧故事前提缺少书名标题")
 	}
-	if title != legacy.NovelName {
-		return nil, fmt.Errorf("旧作品书名冲突: progress=%q, premise=%q", legacy.NovelName, title)
+	if title != novelName {
+		return nil, fmt.Errorf("旧作品书名冲突: progress=%q, premise=%q", novelName, title)
 	}
 	synopsis := legacyPremiseSection(premise, "核心冲突")
 	if synopsis == "" {
@@ -144,7 +135,7 @@ func legacyPremiseSection(premise, heading string) string {
 // Engine 只恢复事实：从 store 重算路由续跑（docs/engine-rfc.md §6）。
 func resumeLabel(store *storepkg.Store) (string, error) {
 	progress, err := store.Progress.Load()
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil {
 		return "", err
 	}
 	if progress == nil || progress.Phase == domain.PhaseComplete {

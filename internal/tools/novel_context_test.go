@@ -103,9 +103,6 @@ func TestContextToolInjectsStyleStats(t *testing.T) {
 	if stats.Chapters != 6 || len(stats.Patterns) == 0 {
 		t.Errorf("stats content: %+v", stats)
 	}
-	if usage, ok := payload.Episodic["_usage"]; !ok || len(usage) == 0 {
-		t.Error("expected episodic_memory._usage annotation")
-	}
 }
 
 func TestContextToolWarnsWhenOptionalDataIsCorrupt(t *testing.T) {

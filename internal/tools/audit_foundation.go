@@ -91,12 +91,13 @@ func (t *AuditFoundationTool) Execute(_ context.Context, args json.RawMessage) (
 	if err := t.store.Outline.SaveFoundationAudit(audit); err != nil {
 		return nil, fmt.Errorf("save foundation audit: %w: %w", errs.ErrStoreWrite, err)
 	}
+	// 只返事实。foundation_ready=false 时的修正闭环（按 issues 改设定 → 重新
+	// novel_context → 再审查）写在 architect prompt 的「设定审查」一节。
 	result := map[string]any{
 		"foundation_ready": audit.Ready,
 		"issues":           audit.Issues,
 	}
 	if !audit.Ready {
-		result["next_action"] = "按 issues 修正对应基础设定，重新调用 novel_context 后再次审查"
 		return json.Marshal(result)
 	}
 

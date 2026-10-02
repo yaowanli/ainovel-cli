@@ -492,12 +492,13 @@ func (t *ContextTool) buildChapterWorkingMemory(envelope *chapterContextEnvelope
 
 	if state.profile.Layered {
 		t.loadLayeredSummaries(envelope.Working, state.chapter, state.profile.SummaryWindow, reads)
-		// 收官纪律：本章属于已宣告的收官卷时注入，防 writer 在收官段临章再开新钩子
-		//（收官卷写完即自动完结，此时新埋的伏笔永远没有机会回收）。
+		// 收官纪律：本章属于已宣告的收官卷时置标志位，防 writer 在收官段临章再开
+		// 新钩子（收官卷写完即自动完结，此时新埋的伏笔永远没有机会回收）。
+		// 只注入事实标志；对应的行为约束写在 writer.md「收官纪律」。
 		if volumes, err := t.store.Outline.LoadLayeredOutline(); err == nil {
 			if fv := domain.FinaleVolume(volumes); fv > 0 {
 				if b, boundaryErr := t.store.Outline.CheckArcBoundary(state.chapter); boundaryErr == nil && b != nil && b.Volume == fv {
-					envelope.Working["finale"] = "本卷为全书收官卷：不再新开长线或埋新伏笔，优先回收既有伏笔、收拢关系线，按大纲把故事推向终局。"
+					envelope.Working["finale_volume"] = true
 				} else {
 					reads.require("arc_boundary", boundaryErr)
 				}
@@ -599,13 +600,12 @@ func (t *ContextTool) buildForwardContinuity(state *contextBuildState, envelope 
 	if len(entries) == 0 {
 		return
 	}
+	// 只返事实：哪些章已定稿（locked_chapters）+ 它们实际写了什么（chapters）。
+	// "不得与其冲突 / 冲突要报 issues 而非强改"的约束写在 writer.md「重写与打磨」，
+	// 不作为 note 夹在事实数据里。
 	envelope.Working["forward_continuity"] = map[string]any{
 		"locked_chapters": labels,
-		"note": fmt.Sprintf("第 %s 章已定稿且不可修改。改写第 %d 章时不得与其冲突："+
-			"后文已依赖的内容（伏笔、称呼、既成事实、人物状态）必须保留；"+
-			"若发现第 %d 章与前文冲突，在 issues 中报告而不要在改写中强行修正。",
-			strings.Join(labels, "、"), target, target+1),
-		"chapters": entries,
+		"chapters":        entries,
 	}
 }
 

@@ -103,6 +103,35 @@ func BuildWriterPrompt(writerPrompt, voice, style string) string {
 	return out
 }
 
+// appendReferences 把全程参考段挂到系统提示词尾部。
+//
+// 全程参考(判据表/词汇表/模板)必须与章节号无关地全程在场,但不该每章按全价重发一遍:
+// 挂进系统提示词后由 prompt cache 承担重复成本。空参考段返回原 prompt 逐字节不变,
+// 便于"没有题材包"的场景与基线比对。
+func appendReferences(prompt, section string) string {
+	if section == "" {
+		return prompt
+	}
+	return prompt + "\n\n" + section
+}
+
+// BuildWriterAgentPrompt 组装 writer 的完整系统提示词:协议模板回填文风,
+// 追加风格预设,最后挂上全程参考段。
+func BuildWriterAgentPrompt(bundle Bundle, style string) string {
+	return appendReferences(BuildWriterPrompt(bundle.Prompts.Writer, bundle.Voice, style), bundle.References.WriterAlwaysOnSection())
+}
+
+// BuildArchitectPrompt 组装 Architect 系统提示词 + 规划期全程参考段。
+func BuildArchitectPrompt(prompt string, refs tools.References) string {
+	return appendReferences(prompt, refs.ArchitectAlwaysOnSection())
+}
+
+// BuildEditorPrompt 组装 Editor 系统提示词 + 审阅全程参考段。
+// Editor 复用 Architect 那组判据：它走 novel_context(chapter=0) 拿参考包，判据同源。
+func BuildEditorPrompt(prompt string, refs tools.References) string {
+	return appendReferences(prompt, refs.ArchitectAlwaysOnSection())
+}
+
 // OverrideVoice 用 raw 整体替换已组装的文风段(eval 做 voice A/B 用)。
 // variant 与 baseline 仍经 BuildWriterPrompt 同一路径组装。
 func (b *Bundle) OverrideVoice(raw string) {

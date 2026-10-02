@@ -260,6 +260,21 @@ func (s *Store) Init() error {
 	})
 }
 
+// EnsureRoot 创建小说根目录，返回其绝对路径。
+//
+// 供必须发生在 NewStore 之前的步骤使用（例如目录级文件锁）：
+// 锁文件要落在根目录里，而 Store 的构造本身不做任何 IO。
+func EnsureRoot(dir string) (string, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(abs, 0o755); err != nil {
+		return "", err
+	}
+	return abs, nil
+}
+
 // ── 跨域协调方法 ──
 
 // ArcPosition 是由分层大纲故事顺序确定的卷弧位置。

@@ -34,6 +34,7 @@ func newContextManager(cfg contextManagerConfig) *corecontext.ContextEngine {
 
 	strategies := []corecontext.Strategy{
 		corecontext.NewToolResultMicrocompact(tc),
+		corecontext.NewLightTrim(lightTrimConfig(cfg)),
 	}
 	strategies = append(strategies, cfg.ExtraStrategies...)
 	strategies = append(strategies, corecontext.NewFullSummary(sc))
@@ -85,6 +86,39 @@ func newRoleContextManager(p roleContextProfile, model agentcore.ChatModel, wind
 		Summary: &summary,
 	})
 }
+
+// lightTrimConfig 返回 LightTrim 参数。
+//
+// LightTrim 是零 LLM 成本的廉价级：只把超长文本块的头尾留下，中段截断。
+// 它排在微压缩之后、store 级压缩之前，作用是先用零成本手段削掉大部分超额，
+// 让真正需要重建上下文的 store_summary / full_summary 少触发、少花钱。
+// 排在微压缩之后是有意的：微压缩清掉的是工具结果，剩下的长文本（Writer 自己的
+// 草稿回显、超长 user 消息）正归它管，两者覆盖面不重叠。
+func lightTrimConfig(cfg contextManagerConfig) corecontext.LightTrimConfig {
+	trim := corecontext.LightTrimConfig{
+		KeepRecent:    lightTrimKeepRecent,
+		TextThreshold: lightTrimTextThreshold,
+		PreserveHead:  lightTrimPreserveHead,
+		PreserveTail:  lightTrimPreserveTail,
+	}
+	// Writer 的微压缩没有 classifier，会清掉所有 ≥MinResultTokens 的工具结果
+	// （包括刚回读的章节正文）。它已经保护了最近若干条，这里把 LightTrim 的
+	// 保护窗口对齐到同一量级，避免紧接着又把这几条截掉——那才是真的丢上下文。
+	if cfg.ToolMicrocompact != nil && cfg.ToolMicrocompact.Classifier == nil {
+		if cfg.ToolMicrocompact.KeepRecent > 0 {
+			trim.KeepRecent = cfg.ToolMicrocompact.KeepRecent
+		}
+	}
+	return trim
+}
+
+// LightTrim 参数。阈值取 agentcore 默认量级，writer 例外见 lightTrimConfig。
+const (
+	lightTrimKeepRecent    = 4
+	lightTrimTextThreshold = 4000
+	lightTrimPreserveHead  = 1200
+	lightTrimPreserveTail  = 800
+)
 
 // contextRewriteCallback 创建上下文重写的日志回调。
 // 新架构简化为只写 slog,不再写 runtime queue 和 UIEvent。

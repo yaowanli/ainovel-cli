@@ -211,7 +211,7 @@ func BuildWorkers(
 		Name:                  "architect_short",
 		Description:           "短篇规划师：为单卷、单冲突、高密度故事生成紧凑设定与扁平大纲",
 		Model:                 architectModel,
-		SystemPrompt:          bundle.Prompts.ArchitectShort,
+		SystemPrompt:          assets.BuildArchitectPrompt(bundle.Prompts.ArchitectShort, bundle.References),
 		Tools:                 architectTools,
 		MaxTurns:              15,
 		MaxRetries:            subagentMaxRetries,
@@ -229,7 +229,7 @@ func BuildWorkers(
 		Name:                  "architect_long",
 		Description:           "长篇规划师：为连载型、可持续升级的故事生成分层设定与卷弧大纲",
 		Model:                 architectModel,
-		SystemPrompt:          bundle.Prompts.ArchitectLong,
+		SystemPrompt:          assets.BuildArchitectPrompt(bundle.Prompts.ArchitectLong, bundle.References),
 		Tools:                 architectLongTools,
 		MaxTurns:              20,
 		MaxRetries:            subagentMaxRetries,
@@ -244,7 +244,7 @@ func BuildWorkers(
 
 	// 唯一组装路径:协议模板 {{VOICE}} 原位回填文风段,再追加风格预设。
 	// eval 的 voice A/B 走同一函数,保证两臂等价(docs/voice-layer.md §3.2)。
-	writerPrompt := assets.BuildWriterPrompt(bundle.Prompts.Writer, bundle.Voice, bundle.Styles[cfg.Style])
+	writerPrompt := assets.BuildWriterAgentPrompt(bundle, bundle.Styles[cfg.Style])
 
 	restore := &ctxpack.WriterRestorePack{}
 	restore.Refresh(store)
@@ -299,7 +299,7 @@ func BuildWorkers(
 		Name:                  "editor",
 		Description:           "审阅者：阅读原文，从结构和审美两个层面发现问题",
 		Model:                 editorModel,
-		SystemPrompt:          bundle.Prompts.Editor,
+		SystemPrompt:          assets.BuildEditorPrompt(bundle.Prompts.Editor, bundle.References),
 		Tools:                 editorTools,
 		MaxTurns:              20,
 		MaxRetries:            subagentMaxRetries,

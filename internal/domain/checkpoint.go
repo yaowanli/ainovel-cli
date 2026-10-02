@@ -73,6 +73,30 @@ func (s Scope) Matches(other Scope) bool {
 	}
 }
 
+// ScopeKey 是 Scope 的可比较规范键，供 map 索引使用。
+// 规范化规则与 Matches 逐条对齐：无关字段一律归零，
+// 因此 Key 相等 ⟺ Matches 为真，可以直接替代线性扫描。
+type ScopeKey struct {
+	Kind    ScopeKind
+	Chapter int
+	Volume  int
+	Arc     int
+}
+
+// Key 返回 Scope 的规范键。
+func (s Scope) Key() ScopeKey {
+	switch s.Kind {
+	case ScopeChapter:
+		return ScopeKey{Kind: s.Kind, Chapter: s.Chapter}
+	case ScopeArc:
+		return ScopeKey{Kind: s.Kind, Volume: s.Volume, Arc: s.Arc}
+	case ScopeVolume:
+		return ScopeKey{Kind: s.Kind, Volume: s.Volume}
+	default:
+		return ScopeKey{Kind: s.Kind}
+	}
+}
+
 // Checkpoint 记录某个 step 成功完成的事实。
 // 由工具在原子落盘后追加到 JSONL，是恢复和观察的唯一事实来源。
 type Checkpoint struct {

@@ -328,7 +328,7 @@ for {
 | `worker_failure` | Worker 报错且确定性分类无出路 | retry / reroute / abort |
 | `deadlock` | 同指令反复无进展 | retry / reroute / abort |
 
-失败路径：统一结构化执行器按能力选择原生 JSON Schema 或提示词契约；提示词模式的格式/Schema 错误与两种模式的业务校验错误会把精确原因反馈给模型继续修正，直至成功或 `context` 结束，不设置次数上限。原生契约违约、拒答、截断、错误终止及不可重试请求错误立即显式返回；干预不产生写入，启动显式报错，failure/deadlock 保守暂停。**Arbiter 输出与一切 LLM 输出同样不可信**——JSON Schema 校验后，`Validate` 继续按事实做机械校验（phase 约束、reopen 仅限完本、章节越界）。用量经 `usageTrackedModel` 进预算与 usage 系统。
+失败路径：统一结构化执行器按能力选择原生 JSON Schema 或提示词契约；提示词模式的格式/Schema 错误与两种模式的业务校验错误会把精确原因反馈给模型继续修正，上限 `llmcontract.DefaultMaxCorrections = 6` 轮（`Request.MaxCorrections` 可覆盖），耗尽后显式返回 `FailureContract` 而非继续烧钱——无上限的自愈循环会让单次调用成本无界增长，且只有 `context` 能停。原生契约违约、拒答、截断、错误终止及不可重试请求错误立即显式返回；干预不产生写入，启动显式报错，failure/deadlock 保守暂停。**Arbiter 输出与一切 LLM 输出同样不可信**——JSON Schema 校验后，`Validate` 继续按事实做机械校验（phase 约束、reopen 仅限完本、章节越界）。用量经 `usageTrackedModel` 进预算与 usage 系统。
 
 ### 7.3 Host 外壳（`internal/host/host.go`）
 
@@ -460,7 +460,7 @@ assets/
 11. **不写 Host 端的 Flow 状态机**。Flow 标签只由工具更新，Route 只读不写。
 12. **不为"LLM 幻觉"写兜底硬编码**。优化 prompt、改进工具返回值、让 novel_context 更清楚地呈现事实。
 13. **不让 diag / 观察层介入控制流**。诊断只读；自动修复 / 续跑 / 改流程一律不做。
-14. **预算与章节推进政策不进 Route/工具层**。`BudgetSentinel` / `ChapterAdvanceGate` 是 Engine 边界的政策组件（执行用户预先签署的指令，不评估文学行为）；`notify` 纯观察。
+14. **预算与章节推进政策不进 Route/工具层**。`BudgetSentinel` / `ChapterAdvanceGate` 是 Engine 边界的政策组件（执行用户预先签署的指令，不评估文学行为）；`notify` 纯观察。预算**默认启用**熔断（`bootstrap.DefaultBookUSD = 50`），只有 `budget.unlimited: true` 才关闭——默认安装下没有熔断意味着挂机时长任务时单次越界无上界（writer 单章 `MaxTurns=30` × `MaxRetries=7`），且上游本身也在收紧强制 usage 上报，不设上限等于把停机判据交给运气。默认水位宽松到不拦常规长篇，只拦病态循环。
 15. **控制面改动必须先改穷举规格再改实现**；**bump agentcore 前必须过契约测试**。
 16. **不做通用工作流 DSL、事件溯源、全局 State Digest**。Route 是一个领域一张表，泛化即过度设计。
 

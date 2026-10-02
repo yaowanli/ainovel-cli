@@ -26,10 +26,23 @@ func subagentEndEvent() agentcore.Event {
 	return agentcore.Event{Type: agentcore.EventToolExecEnd, Tool: "subagent"}
 }
 
-func TestBudgetSentinelDisabled(t *testing.T) {
+// 预算默认启用：默认安装没有熔断意味着挂机时长任务时单次越界无上界
+// （writer 单章 30 轮 × 7 次重试）。只有显式 unlimited 才关闭。
+func TestBudgetSentinelEnabledByDefault(t *testing.T) {
 	r := &budgetRecorder{}
-	if s := r.sentinel(bootstrap.BudgetConfig{}); s != nil {
-		t.Fatal("disabled budget should return nil sentinel")
+	s := r.sentinel(bootstrap.BudgetConfig{})
+	if s == nil {
+		t.Fatal("budget should be enabled by default")
+	}
+	if got := s.Limit(); got != bootstrap.DefaultBookUSD {
+		t.Errorf("默认上限 = %v，期望 DefaultBookUSD=%v", got, bootstrap.DefaultBookUSD)
+	}
+}
+
+func TestBudgetSentinelDisabledOnlyWhenUnlimited(t *testing.T) {
+	r := &budgetRecorder{}
+	if s := r.sentinel(bootstrap.BudgetConfig{Unlimited: true}); s != nil {
+		t.Fatal("unlimited budget should return nil sentinel")
 	}
 	// nil 安全
 	var s *BudgetSentinel
@@ -40,6 +53,14 @@ func TestBudgetSentinelDisabled(t *testing.T) {
 	}
 	if s.Limit() != 0 {
 		t.Error("nil sentinel Limit should be 0")
+	}
+}
+
+// 显式 book_usd 覆盖默认值。
+func TestBudgetSentinelExplicitLimitOverridesDefault(t *testing.T) {
+	r := &budgetRecorder{}
+	if got := r.sentinel(bootstrap.BudgetConfig{BookUSD: 12.5}).Limit(); got != 12.5 {
+		t.Errorf("显式上限 = %v，期望 12.5", got)
 	}
 }
 

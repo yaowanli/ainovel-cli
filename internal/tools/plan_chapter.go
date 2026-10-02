@@ -90,10 +90,12 @@ func (t *PlanChapterTool) Execute(_ context.Context, args json.RawMessage) (json
 		return nil, fmt.Errorf("checkpoint chapter plan: %w", err)
 	}
 
+	// 只返事实。工具协议（规划后直接进 draft_chapter）写在 writer.md「执行协议」，
+	// 不在这里重复：返回 JSON 里夹带指令既不可被 eval 覆盖，也让模型无法从结构上
+	// 区分哪条是事实、哪条是对自己的命令。
 	return json.Marshal(map[string]any{
-		"planned":   true,
-		"chapter":   plan.Chapter,
-		"next_step": "立即调用 draft_chapter(chapter=本章节号, content=完整正文字符串) 写入正文，不要重复规划同一章",
+		"planned": true,
+		"chapter": plan.Chapter,
 	})
 }
 

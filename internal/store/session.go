@@ -1,10 +1,13 @@
 package store
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -339,3 +342,143 @@ func extractJSONFieldInt(data json.RawMessage, field string) int {
 
 // CompactTag 是占位标记前缀，方便搜索和还原。
 const CompactTag = "[session_compact:"
+
+// UsageRecord 是 session 日志中回填成本所需的最小字段。
+//
+// 模型归属三级降级（与 sessionRecord 一致）：
+//  1. Usage 内透传的 Provider/Model — agentcore/litellm 报告的真实响应模型（首选）
+//  2. _meta                 — 上游未透传时，写入侧由 ModelLookup 补的"当时生效"模型
+//  3. 都没有                — 调用方退回 effectiveModel 用当前 ModelSet 反推（精度受损）
+type UsageRecord struct {
+	AgentName string
+	Provider  string
+	Model     string
+	Usage     agentcore.Usage
+}
+
+// replaySessionRecord 是 meta/sessions/*.jsonl 单条记录的轻量解析形态。
+// Content 等大字段跳过解析，节省启动期 IO。
+type replaySessionRecord struct {
+	Role  agentcore.Role   `json:"role"`
+	Usage *agentcore.Usage `json:"usage,omitempty"`
+	Meta  *sessionLogMeta  `json:"_meta,omitempty"`
+}
+
+// ReplayUsage 扫 meta/sessions/agents/*.jsonl，把每条带 usage 的 assistant 消息
+// 通过 visit 交回调用方累加，返回交回条数。
+//
+// 调用约束：仅在 meta/usage.json 缺失时调用一次回填；日常持久化走 UsageStore。
+//
+// 为什么解析放在 store 层：会话文件名约定、jsonl 布局、assistant/usage 的筛选规则
+// 都是存储格式的细节。上层（UsageTracker）只应负责累加与成本计算。
+// visit 返回 false 可提前终止遍历。
+func (s *SessionStore) ReplayUsage(visit func(UsageRecord) bool) (int, error) {
+	agentsDir := s.io.path("meta/sessions/agents")
+	info, err := os.Stat(agentsDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("stat agent sessions: %w", err)
+	}
+	if !info.IsDir() {
+		return 0, nil
+	}
+
+	total := 0
+	walkErr := filepath.WalkDir(agentsDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		if !strings.HasSuffix(name, ".jsonl") {
+			return nil
+		}
+		agentName := AgentNameFromFile(name)
+		if agentName == "" {
+			return nil
+		}
+		n, fileErr := s.replayUsageFile(path, agentName, visit)
+		if fileErr != nil {
+			// 单个会话文件损坏不应中断整体回填：usage 只是统计，
+			// 丢一份好过丢掉整本书的成本记录。
+			slog.Warn("replay agent session failed", "module", "usage", "file", name, "err", fileErr)
+			return nil
+		}
+		total += n
+		return nil
+	})
+	if walkErr != nil && !os.IsNotExist(walkErr) {
+		return total, walkErr
+	}
+	return total, nil
+}
+
+// replayUsageFile 扫单个 jsonl 文件。
+func (s *SessionStore) replayUsageFile(path, agentName string, visit func(UsageRecord) bool) (int, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	defer func() { _ = f.Close() }()
+
+	count := 0
+	scanner := bufio.NewScanner(f)
+	// 单行可能很长（assistant 消息 + tool args 等都打平了），放宽到 4MB。
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if len(line) == 0 {
+			continue
+		}
+		var rec replaySessionRecord
+		if err := json.Unmarshal(line, &rec); err != nil {
+			continue
+		}
+		if rec.Role != agentcore.RoleAssistant || rec.Usage == nil {
+			continue
+		}
+		provider, model := strings.TrimSpace(rec.Usage.Provider), strings.TrimSpace(rec.Usage.Model)
+		if rec.Meta != nil {
+			if provider == "" {
+				provider = rec.Meta.Provider
+			}
+			if model == "" {
+				model = rec.Meta.Model
+			}
+		}
+		if !visit(UsageRecord{
+			AgentName: agentName,
+			Provider:  provider,
+			Model:     model,
+			Usage:     *rec.Usage,
+		}) {
+			return count, nil
+		}
+		count++
+	}
+	if err := scanner.Err(); err != nil {
+		return count, fmt.Errorf("scan %s: %w", path, err)
+	}
+	return count, nil
+}
+
+// AgentNameFromFile 从 "writer-ch01.jsonl" / "architect_short-001.jsonl" 提取
+// agent 名（"-" 之前部分）。命名约定见 subAgentPath：agentName 不含 dash，
+// suffix 是 ch<n> 或递增序号。
+func AgentNameFromFile(name string) string {
+	base := strings.TrimSuffix(name, ".jsonl")
+	if i := strings.Index(base, "-"); i > 0 {
+		return base[:i]
+	}
+	return ""
+}

@@ -69,10 +69,10 @@ func (t *SaveReviewTool) Schema() map[string]any {
 func (t *SaveReviewTool) Execute(_ context.Context, args json.RawMessage) (json.RawMessage, error) {
 	var r domain.ReviewEntry
 	if err := json.Unmarshal(args, &r); err != nil {
-		return nil, fmt.Errorf("invalid args: %w", err)
+		return nil, fmt.Errorf("invalid args: %w: %w", errs.ErrToolArgs, err)
 	}
 	if r.Chapter <= 0 {
-		return nil, fmt.Errorf("chapter must be > 0")
+		return nil, fmt.Errorf("chapter must be > 0: %w", errs.ErrToolArgs)
 	}
 	boundary, err := t.normalizeReviewEntry(&r)
 	if err != nil {
@@ -87,10 +87,10 @@ func (t *SaveReviewTool) Execute(_ context.Context, args json.RawMessage) (json.
 
 	progress, err := t.store.Progress.Load()
 	if err != nil {
-		return nil, fmt.Errorf("load progress: %w", err)
+		return nil, fmt.Errorf("load progress: %w: %w", errs.ErrStoreRead, err)
 	}
 	if progress == nil || !slices.Contains(progress.CompletedChapters, r.Chapter) {
-		return nil, fmt.Errorf("review chapter %d must be completed", r.Chapter)
+		return nil, fmt.Errorf("review chapter %d must be completed: %w", r.Chapter, errs.ErrToolPrecondition)
 	}
 	scope := domain.ChapterScope(r.Chapter)
 	artifact := fmt.Sprintf("reviews/%02d.json", r.Chapter)
@@ -100,7 +100,7 @@ func (t *SaveReviewTool) Execute(_ context.Context, args json.RawMessage) (json.
 		scope = domain.ArcScope(boundary.Volume, boundary.Arc)
 		existing, err = t.store.World.LoadReview(r.Chapter)
 		if err != nil {
-			return nil, fmt.Errorf("load arc review: %w", err)
+			return nil, fmt.Errorf("load arc review: %w: %w", errs.ErrStoreRead, err)
 		}
 		if existing != nil && existing.Scope != "arc" {
 			existing = nil
@@ -109,7 +109,7 @@ func (t *SaveReviewTool) Execute(_ context.Context, args json.RawMessage) (json.
 		artifact = fmt.Sprintf("reviews/%02d-global.json", r.Chapter)
 		existing, err = t.store.World.LoadGlobalReview(r.Chapter)
 		if err != nil {
-			return nil, fmt.Errorf("load global review: %w", err)
+			return nil, fmt.Errorf("load global review: %w: %w", errs.ErrStoreRead, err)
 		}
 	}
 	if existing != nil {
@@ -139,10 +139,10 @@ func (t *SaveReviewTool) Execute(_ context.Context, args json.RawMessage) (json.
 	}
 	latest, err := t.store.Progress.ApplyReviewOutcome(reviewOutcome, affected, r.Summary, reviewedChapter)
 	if err != nil {
-		return nil, fmt.Errorf("apply review outcome: %w", err)
+		return nil, fmt.Errorf("apply review outcome: %w: %w", errs.ErrStoreWrite, err)
 	}
 	if err := t.store.World.SaveReview(r); err != nil {
-		return nil, fmt.Errorf("save review: %w", err)
+		return nil, fmt.Errorf("save review: %w: %w", errs.ErrStoreWrite, err)
 	}
 
 	return t.finishReview(r, latest, scope, artifact)
@@ -155,7 +155,7 @@ func (t *SaveReviewTool) finishReview(
 	artifact string,
 ) (json.RawMessage, error) {
 	if _, err := t.store.Checkpoints.AppendArtifact(scope, "review", artifact); err != nil {
-		return nil, fmt.Errorf("checkpoint review: %w", err)
+		return nil, fmt.Errorf("checkpoint review: %w: %w", errs.ErrStoreWrite, err)
 	}
 
 	// 使用原子更新返回的 Progress 快照作为事实，避免二次读取产生新的失败窗口。
@@ -182,20 +182,20 @@ func (t *SaveReviewTool) normalizeReviewEntry(r *domain.ReviewEntry) (*store.Arc
 	switch r.Scope {
 	case "chapter", "global", "arc":
 	default:
-		return nil, fmt.Errorf("invalid review scope: %q", r.Scope)
+		return nil, fmt.Errorf("invalid review scope: %q: %w", r.Scope, errs.ErrToolArgs)
 	}
 	if len(r.AffectedChapters) > 0 {
-		return nil, fmt.Errorf("affected_chapters is derived from issues[].chapters; do not submit it")
+		return nil, fmt.Errorf("affected_chapters is derived from issues[].chapters; do not submit it: %w", errs.ErrToolArgs)
 	}
 	if strings.TrimSpace(r.Summary) == "" {
-		return nil, fmt.Errorf("summary is required")
+		return nil, fmt.Errorf("summary is required: %w", errs.ErrToolArgs)
 	}
 	if r.ContractStatus != "" && r.ContractStatus != "met" && r.ContractStatus != "partial" && r.ContractStatus != "missed" {
-		return nil, fmt.Errorf("invalid contract_status: %q", r.ContractStatus)
+		return nil, fmt.Errorf("invalid contract_status: %q: %w", r.ContractStatus, errs.ErrToolArgs)
 	}
 	for _, miss := range r.ContractMisses {
 		if strings.TrimSpace(miss) == "" {
-			return nil, fmt.Errorf("contract_misses cannot contain empty entries")
+			return nil, fmt.Errorf("contract_misses cannot contain empty entries: %w", errs.ErrToolArgs)
 		}
 	}
 	var boundary *store.ArcBoundary
@@ -203,10 +203,10 @@ func (t *SaveReviewTool) normalizeReviewEntry(r *domain.ReviewEntry) (*store.Arc
 		var err error
 		boundary, err = t.store.Outline.CheckArcBoundary(r.Chapter)
 		if err != nil {
-			return nil, fmt.Errorf("check arc scope: %w", err)
+			return nil, fmt.Errorf("check arc scope: %w: %w", errs.ErrStoreRead, err)
 		}
 		if boundary == nil || !boundary.IsArcEnd || boundary.EndChapter != r.Chapter {
-			return nil, fmt.Errorf("arc review chapter must be an arc endpoint")
+			return nil, fmt.Errorf("arc review chapter must be an arc endpoint: %w", errs.ErrToolPrecondition)
 		}
 	}
 
@@ -214,36 +214,36 @@ func (t *SaveReviewTool) normalizeReviewEntry(r *domain.ReviewEntry) (*store.Arc
 	for i := range r.Issues {
 		issue := &r.Issues[i]
 		if strings.TrimSpace(issue.Description) == "" {
-			return nil, fmt.Errorf("issue description is required")
+			return nil, fmt.Errorf("issue description is required: %w", errs.ErrToolArgs)
 		}
 		if strings.TrimSpace(issue.Evidence) == "" {
-			return nil, fmt.Errorf("issue evidence is required")
+			return nil, fmt.Errorf("issue evidence is required: %w", errs.ErrToolArgs)
 		}
 		switch issue.Severity {
 		case "critical", "error", "warning":
 		default:
-			return nil, fmt.Errorf("invalid issue severity: %q", issue.Severity)
+			return nil, fmt.Errorf("invalid issue severity: %q: %w", issue.Severity, errs.ErrToolArgs)
 		}
 		if len(issue.Chapters) == 0 && r.Scope == "chapter" {
 			issue.Chapters = []int{r.Chapter}
 		}
 		if len(issue.Chapters) == 0 {
-			return nil, fmt.Errorf("issue chapters are required when scope=%s", r.Scope)
+			return nil, fmt.Errorf("issue chapters are required when scope=%s: %w", r.Scope, errs.ErrToolArgs)
 		}
 		issue.Chapters = uniqueSortedChapters(issue.Chapters)
 		for _, chapter := range issue.Chapters {
 			switch r.Scope {
 			case "chapter":
 				if chapter != r.Chapter {
-					return nil, fmt.Errorf("chapter review issue must reference chapter %d, got %d", r.Chapter, chapter)
+					return nil, fmt.Errorf("chapter review issue must reference chapter %d, got %d: %w", r.Chapter, chapter, errs.ErrToolArgs)
 				}
 			case "global":
 				if chapter <= 0 || chapter > r.Chapter {
-					return nil, fmt.Errorf("global review issue chapter %d outside 1-%d", chapter, r.Chapter)
+					return nil, fmt.Errorf("global review issue chapter %d outside 1-%d: %w", chapter, r.Chapter, errs.ErrToolArgs)
 				}
 			case "arc":
 				if chapter < boundary.StartChapter || chapter > boundary.EndChapter {
-					return nil, fmt.Errorf("arc review issue chapter %d outside %d-%d", chapter, boundary.StartChapter, boundary.EndChapter)
+					return nil, fmt.Errorf("arc review issue chapter %d outside %d-%d: %w", chapter, boundary.StartChapter, boundary.EndChapter, errs.ErrToolArgs)
 				}
 			}
 			if issue.RequiresChange {
@@ -260,10 +260,10 @@ func (t *SaveReviewTool) normalizeReviewEntry(r *domain.ReviewEntry) (*store.Arc
 	}
 	slices.Sort(derived)
 	if r.Verdict == "accept" && len(derived) > 0 {
-		return nil, fmt.Errorf("accept review cannot contain issues with requires_change=true")
+		return nil, fmt.Errorf("accept review cannot contain issues with requires_change=true: %w", errs.ErrToolArgs)
 	}
 	if (r.Verdict == "rewrite" || r.Verdict == "polish") && len(derived) == 0 {
-		return nil, fmt.Errorf("verdict=%s requires at least one issue with requires_change=true", r.Verdict)
+		return nil, fmt.Errorf("verdict=%s requires at least one issue with requires_change=true: %w", r.Verdict, errs.ErrToolArgs)
 	}
 	r.AffectedChapters = derived
 	return boundary, nil
@@ -293,30 +293,30 @@ func reviewFlow(verdict string) (domain.FlowState, error) {
 	case "rewrite":
 		return domain.FlowRewriting, nil
 	default:
-		return "", fmt.Errorf("invalid review verdict: %q", verdict)
+		return "", fmt.Errorf("invalid review verdict: %q: %w", verdict, errs.ErrToolArgs)
 	}
 }
 
 func validateDimensions(dimensions []domain.DimensionScore) error {
 	if len(dimensions) == 0 {
-		return fmt.Errorf("dimensions must contain at least one evidence-based assessment")
+		return fmt.Errorf("dimensions must contain at least one evidence-based assessment: %w", errs.ErrToolArgs)
 	}
 
 	seen := make(map[string]struct{}, len(dimensions))
 	for _, dim := range dimensions {
 		name := strings.TrimSpace(dim.Dimension)
 		if name == "" {
-			return fmt.Errorf("dimension name is required")
+			return fmt.Errorf("dimension name is required: %w", errs.ErrToolArgs)
 		}
 		if _, ok := seen[name]; ok {
-			return fmt.Errorf("duplicate dimension: %s", name)
+			return fmt.Errorf("duplicate dimension: %s: %w", name, errs.ErrToolArgs)
 		}
 		seen[name] = struct{}{}
 		if dim.Score < 0 || dim.Score > 100 {
-			return fmt.Errorf("invalid score for %s: %d", dim.Dimension, dim.Score)
+			return fmt.Errorf("invalid score for %s: %d: %w", dim.Dimension, dim.Score, errs.ErrToolArgs)
 		}
 		if strings.TrimSpace(dim.Comment) == "" {
-			return fmt.Errorf("dimension comment is required: %s", dim.Dimension)
+			return fmt.Errorf("dimension comment is required: %s: %w", dim.Dimension, errs.ErrToolArgs)
 		}
 	}
 	return nil

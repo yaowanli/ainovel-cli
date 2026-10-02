@@ -15,28 +15,6 @@ import (
 	"github.com/voocel/ainovel-cli/internal/utils"
 )
 
-// References 嵌入的参考资料。
-type References struct {
-	// V0
-	ChapterGuide      string
-	HookTechniques    string
-	QualityChecklist  string
-	OutlineTemplate   string
-	CharacterTemplate string
-	ChapterTemplate   string
-	// V1
-	Consistency      string
-	ContentExpansion string
-	DialogueWriting  string
-	// V2
-	StyleReference   string // 风格补充参考（可为空）
-	EraTerminology   string // 题材包内的时代称谓对照表（静态资料，可作机械检查依据）
-	LongformPlanning string // 通用长篇规划参考
-	Differentiation  string // 通用差异化设计参考
-	ArcTemplates     string // 题材弧型模板（按 style 加载，可为空）
-	AntiAITone       string // 去 AI 味判据库（writer/editor 共用，全程注入）
-}
-
 // ContextTool 组装当前章节所需上下文。
 type ContextTool struct {
 	store      *store.Store
@@ -138,16 +116,14 @@ func (t *ContextTool) Execute(_ context.Context, args json.RawMessage) (json.Raw
 	reads := &contextReads{}
 
 	if a.Chapter > 0 {
-		// Writer 路径：加载全量基础数据 + 章节上下文
+		// Writer 路径：加载全量基础数据 + 章节上下文。
+		// episodic_memory 的用法（已写入正文的事实备忘，不是待写素材）在 writer.md
+		// 「上下文容器」一节说明——不在返回 JSON 里夹带指令。
 		t.buildBaseContext(result, reads)
 		seed := newChapterContextEnvelope()
 		state := t.prepareChapterContext(a.Chapter, &seed, reads)
 		seed.apply(result)
 		t.buildChapterContext(result, state, reads)
-		// episodic 是已写入正文的备忘，不是待写素材。
-		if epi, ok := result["episodic_memory"].(map[string]any); ok && len(epi) > 0 {
-			epi["_usage"] = "本容器为已写入正文的事实备忘（供一致性与衔接对照）；在新章正文中原样复述这些内容属于重复缺陷"
-		}
 	} else {
 		// Architect 路径：只返回状态 + 结构化数据，不加载全量原文
 		t.buildProgressStatus(result, reads)
@@ -445,55 +421,6 @@ func (t *ContextTool) loadLayeredCharacters(result map[string]any, chapter int, 
 	reads.require("character_snapshots", err)
 	// 无快照时回退到原始设定
 	t.loadFilteredCharacters(result, chapter, reads)
-}
-
-// writerReferences 返回写作参考资料。章节 1 返回全量，后续章节裁剪掉不再需要的模板。
-func (t *ContextTool) writerReferences(chapter int) map[string]string {
-	refs := map[string]string{}
-	add := func(k, v string) {
-		if v != "" {
-			refs[k] = v
-		}
-	}
-	// 渐进式加载：始终保留核心参考，前 3 章额外加载完整写作指南
-	add("consistency", t.refs.Consistency)
-	add("hook_techniques", t.refs.HookTechniques)
-	add("quality_checklist", t.refs.QualityChecklist)
-	add("anti_ai_tone", t.refs.AntiAITone) // 去 AI 味判据全程注入，不随章节裁剪
-	// 时代称谓对照表全程注入：称谓错误与章节号无关，第 200 章照样会写错。
-	// style_reference 只在前 3 章注入是因为它是写作技巧（学会就不再需要），
-	// 而这是词汇表，任何一章都可能撞上。
-	add("era_terminology", t.refs.EraTerminology)
-	if chapter <= 3 {
-		add("chapter_guide", t.refs.ChapterGuide)
-		add("dialogue_writing", t.refs.DialogueWriting)
-		add("style_reference", t.refs.StyleReference)
-	}
-
-	// 仅首章加载的补充参考
-	if chapter <= 1 {
-		add("chapter_template", t.refs.ChapterTemplate)
-		add("content_expansion", t.refs.ContentExpansion)
-	}
-	return refs
-}
-
-func (t *ContextTool) architectReferences() map[string]string {
-	refs := map[string]string{}
-	add := func(k, v string) {
-		if v != "" {
-			refs[k] = v
-		}
-	}
-	add("outline_template", t.refs.OutlineTemplate)
-	add("character_template", t.refs.CharacterTemplate)
-	add("longform_planning", t.refs.LongformPlanning)
-	add("differentiation", t.refs.Differentiation)
-	add("style_reference", t.refs.StyleReference)
-	add("era_terminology", t.refs.EraTerminology)
-	add("arc_templates", t.refs.ArcTemplates)
-	add("anti_ai_tone", t.refs.AntiAITone) // architect 大纲去 AI 腔；亦兜 editor 走 Chapter=0 路径
-	return refs
 }
 
 // foundationStatus 检查基础设定的完备性，返回缺失项列表。

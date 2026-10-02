@@ -3,10 +3,10 @@ package host
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/gofrs/flock"
+	storepkg "github.com/voocel/ainovel-cli/internal/store"
 )
 
 const bookLockFile = ".ainovel.lock"
@@ -21,12 +21,9 @@ type bookLease struct {
 }
 
 func acquireBookLease(dir string) (*bookLease, error) {
-	absDir, err := filepath.Abs(dir)
+	absDir, err := storepkg.EnsureRoot(dir)
 	if err != nil {
-		return nil, fmt.Errorf("解析小说目录: %w", err)
-	}
-	if err := os.MkdirAll(absDir, 0o755); err != nil {
-		return nil, fmt.Errorf("创建小说目录: %w", err)
+		return nil, fmt.Errorf("准备小说目录: %w", err)
 	}
 	fileLock := flock.New(filepath.Join(absDir, bookLockFile), flock.SetPermissions(0o600))
 	locked, err := fileLock.TryLock()
