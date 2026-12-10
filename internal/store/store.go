@@ -36,6 +36,7 @@ type Store struct {
 	Decisions      *DecisionStore
 	ChapterRecords *ChapterRecordStore
 	Revisions      *RevisionStore
+	AIFlavor       *AIFlavorStore
 
 	crossMu sync.Mutex // 串行化跨域协调；不代表多个文件具备事务原子性
 }
@@ -77,6 +78,7 @@ func NewStore(dir string) *Store {
 		Decisions:      NewDecisionStore(newIO(dir)),
 		ChapterRecords: NewChapterRecordStore(newIO(dir)),
 		Revisions:      NewRevisionStore(newIO(dir)),
+		AIFlavor:       NewAIFlavorStore(newIO(dir)),
 	}
 }
 

@@ -37,7 +37,7 @@ const (
 //  1. Progress 缺失 / Phase 终态 → LLM 裁定（nil）
 //  2. 规划期（非写作期）：设定缺项且规划师可判定（save_foundation 已落过 scale）
 //     → 照缺项续派同一规划师；否则 → LLM 裁定（nil，含首次规划师选型）
-//  3. 重写/打磨队列非空 → writer 按队列头（绝对优先，压过一切弧末事务）
+//  3. 重写队列非空 → writer；打磨队列非空 → polisher（均按队列头，压过一切弧末事务）
 //  4. Flow=Reviewing / Steering → LLM 裁定（nil）
 //  5. 缺失的聚合工件 → Editor 补建
 //  6. 外部修订对后续规划有影响 → Architect 消费
@@ -99,10 +99,14 @@ func classify(t *testing.T, inst *Instruction) expectKind {
 	switch inst.Agent {
 	case "writer":
 		switch {
-		case contains(inst.Task, "重写") || contains(inst.Task, "打磨"):
+		case contains(inst.Task, "重写"):
 			return expectRewrite
 		case contains(inst.Task, "写第"):
 			return expectNextChapter
+		}
+	case "polisher":
+		if contains(inst.Task, "打磨") {
+			return expectRewrite
 		}
 	case "editor":
 		switch {
@@ -319,15 +323,18 @@ func assertConservation(t *testing.T, s State, inst *Instruction) {
 			if inst.Chapter != p.PendingRewrites[0] {
 				t.Fatalf("重写队列非空时必须派队列头 %d，got %d", p.PendingRewrites[0], inst.Chapter)
 			}
-			wantVerb := "重写"
-			if p.Flow == domain.FlowPolishing {
-				wantVerb = "打磨"
-			}
-			if !contains(inst.Task, wantVerb) {
-				t.Fatalf("队列任务动词应为 %q：%q", wantVerb, inst.Task)
+			if !contains(inst.Task, "重写") {
+				t.Fatalf("重写队列任务动词应为 重写：%q", inst.Task)
 			}
 		} else if inst.Chapter != p.NextChapter() {
 			t.Fatalf("续写指令章节号应为 NextChapter=%d，got %d", p.NextChapter(), inst.Chapter)
+		}
+	case "polisher":
+		if len(p.PendingRewrites) == 0 || p.Flow != domain.FlowPolishing {
+			t.Fatalf("polisher 只应在打磨队列非空时派发：%+v", inst)
+		}
+		if inst.Chapter != p.PendingRewrites[0] || !contains(inst.Task, "打磨") {
+			t.Fatalf("打磨必须派队列头 %d 且动词为 打磨：%+v", p.PendingRewrites[0], inst)
 		}
 	case "editor", "architect_long", "architect_short":
 		if inst.Chapter != 0 {

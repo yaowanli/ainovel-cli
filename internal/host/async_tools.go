@@ -71,12 +71,10 @@ func (h *Host) ImportResumeHint() string {
 }
 
 // importCaller 解析一个导入语义函数的模型档位（RFC §13.1）：roles 配置存在 import_<fn>
-// 则用该档位（用量也记该角色的账），否则落 architect。这是调用配置，不改任何语义契约。
+// 则用该档位，否则沿继承链落 architect。用量始终记在实际档位名下——继承只决定
+// "用哪个模型"，不改变"这次调用属于谁"；否则面板里 import_analyze 永远没有成本。
 func (h *Host) importCaller(fn string) imp.Caller {
 	role := "import_" + fn
-	if _, _, explicit := h.models.CurrentSelection(role); !explicit {
-		role = "architect"
-	}
 	model := h.models.ForRoleWithFailover(role, func(ev bootstrap.FailoverEvent) {
 		slog.Warn("导入 provider 切换", "module", "import", "role", ev.Role,
 			"reason", ev.Reason,
@@ -129,7 +127,7 @@ func (h *Host) Simulate(ctx context.Context) (<-chan sim.Event, error) {
 	}
 	deps := sim.Deps{
 		Store: h.store,
-		LLM:   h.models.ForRole("architect"),
+		LLM:   newUsageTrackedModel(h.models.ForRole("simulate"), "simulate", h.usage.Record),
 		Prompts: sim.Prompts{
 			Source: h.bundle.Prompts.SimulationSource,
 			Merge:  h.bundle.Prompts.SimulationMerge,
@@ -182,7 +180,7 @@ func (h *Host) StyleSkills(ctx context.Context, sourceDir string) (<-chan style.
 	}
 	deps := style.Deps{
 		Store: h.store,
-		LLM:   h.models.ForRole("architect"),
+		LLM:   newUsageTrackedModel(h.models.ForRole("style_skills"), "style_skills", h.usage.Record),
 		Prompts: style.Prompts{
 			Source: h.bundle.Prompts.StyleSkillSource,
 			Merge:  h.bundle.Prompts.StyleSkillMerge,

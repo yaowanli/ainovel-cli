@@ -224,6 +224,48 @@ func (t *ContextTool) buildStyleSkills(result map[string]any, sectionKey string,
 	putContextSection(result, sectionKey, "style_skills", compact)
 }
 
+// aiFlavorTrendWindow 是 Architect 视角的趋势窗口：最近 N 章 AI 味总分。
+// 只给分数不给明细——规划期关心的是"整本书的 AI 感在升还是在降"，
+// 逐指标明细属于单章打磨（writer/polisher）的输入。
+const aiFlavorTrendWindow = 10
+
+// buildAIFlavor 注入确定性 AI 味报告：章节路径给本章完整报告，
+// 规划路径给最近 N 章的趋势。报告不存在时静默跳过——没扫过不等于出错。
+func (t *ContextTool) buildAIFlavor(result map[string]any, sectionKey string, chapter int, reads *contextReads) {
+	if chapter > 0 {
+		report, err := t.store.AIFlavor.LoadChapter(chapter)
+		if err != nil {
+			reads.warn("ai_flavor", err)
+			return
+		}
+		if report != nil {
+			putContextSection(result, sectionKey, "ai_flavor", report)
+		}
+		return
+	}
+	reports, err := t.store.AIFlavor.Recent(aiFlavorTrendWindow)
+	if err != nil {
+		reads.warn("ai_flavor", err)
+		return
+	}
+	if len(reports) == 0 {
+		return
+	}
+	trend := make([]map[string]any, 0, len(reports))
+	for _, report := range reports {
+		row := map[string]any{"chapter": report.Chapter, "overall": report.Overall}
+		if len(report.Dimensions) > 0 {
+			dims := make(map[string]int, len(report.Dimensions))
+			for _, dim := range report.Dimensions {
+				dims[dim.Key] = dim.Score
+			}
+			row["dimensions"] = dims
+		}
+		trend = append(trend, row)
+	}
+	putContextSection(result, sectionKey, "ai_flavor", trend)
+}
+
 // putContextSection 把 payload 写进 sectionKey 容器，容器不存在则按需新建——
 // 架构师路径本来没有 working_memory，需要时装一个只装该键的容器。
 func putContextSection(result map[string]any, sectionKey, key string, payload any) {

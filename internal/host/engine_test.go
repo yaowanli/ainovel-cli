@@ -878,8 +878,10 @@ func TestEngine_IntermediateCheckpointsDoNotMaskDeadlock(t *testing.T) {
 	}
 
 	writerModel := &editThenCancelModel{}
+	// Flow=polishing 时 Router 派 polisher；这里注册同名子代理，锁定的仍是
+	// "同一条打磨指令 + 中间 checkpoint 不重置僵局" 这一行为。
 	writer := subagent.Config{
-		Name: "writer", Description: "edit then cancel writer",
+		Name: "polisher", Description: "edit then cancel polisher",
 		Model: writerModel, SystemPrompt: "test",
 		Tools:    []agentcore.Tool{tools.NewEditChapterTool(st)},
 		MaxTurns: 5,

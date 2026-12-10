@@ -31,6 +31,7 @@ type Prompts struct {
 	ArchitectLong    string
 	Writer           string // 协议模板,含 {{VOICE}} 占位符;终稿经 BuildWriterPrompt 组装
 	Editor           string
+	Polisher         string // 去 AI 味改写者:只读取已完成章、只做定点改写
 	ImportSegment    string // 语义切分：识别章节/卷/附属文本边界
 	ImportAnalyze    string // 连续批次逐章事实提取
 	ImportSynthesize string // 分层综合与卷弧划分（全书 BookSynthesis）
@@ -119,6 +120,13 @@ func appendReferences(prompt, section string) string {
 // 追加风格预设,最后挂上全程参考段。
 func BuildWriterAgentPrompt(bundle Bundle, style string) string {
 	return appendReferences(BuildWriterPrompt(bundle.Prompts.Writer, bundle.Voice, style), bundle.References.WriterAlwaysOnSection())
+}
+
+// BuildPolisherPrompt 组装 polisher 系统提示词 + writer 全程参考段(去 AI 味判据、
+// 时代称谓、一致性检查、钩子技法、质量清单)。复用 writer 的参考组:两者处理同一篇
+// 正文，判据必须同源，否则"写时守的规则"和"改时守的规则"会漂移。
+func BuildPolisherPrompt(prompt string, refs tools.References) string {
+	return appendReferences(prompt, refs.WriterAlwaysOnSection())
 }
 
 // BuildArchitectPrompt 组装 Architect 系统提示词 + 规划期全程参考段。
@@ -258,6 +266,7 @@ func loadPrompts() Prompts {
 		ArchitectLong:    WithStyleSkillsGuidance(mustRead(promptsFS, "prompts/architect-long.md"), "architect"),
 		Writer:           WithStyleSkillsGuidance(mustRead(promptsFS, "prompts/writer.md"), "writer"),
 		Editor:           WithStyleSkillsGuidance(mustRead(promptsFS, "prompts/editor.md"), "editor"),
+		Polisher:         WithStyleSkillsGuidance(mustRead(promptsFS, "prompts/polisher.md"), "polisher"),
 		ImportSegment:    mustRead(promptsFS, "prompts/import-segment.md"),
 		ImportAnalyze:    mustRead(promptsFS, "prompts/import-analyze.md"),
 		ImportSynthesize: mustRead(promptsFS, "prompts/import-synthesize.md"),

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"github.com/voocel/agentcore"
 	corecontext "github.com/voocel/agentcore/context"
@@ -21,14 +20,12 @@ import (
 )
 
 // agentToRole 把 subagent name 归一为 ModelSet 认得的 role 名。
-// architect_short / architect_long 都共用同一个 architect role 配置。
-// 跟 host.agentRoleName 同义，因为 build 与 host 互不依赖故各持一份。
-func agentToRole(name string) string {
-	if strings.HasPrefix(name, "architect_") {
-		return "architect"
-	}
-	return name
-}
+//
+// 不做 architect_short/long 折叠：这两个子代理可以各自配置模型（见 bootstrap.roleParents），
+// 折叠会让会话里记录成 architect 的模型，回放成本就算到错的 provider/model 上。
+// 继承由 ModelSet 在自己的继承链里完成，调用方只报"我是谁"。
+// （host.agentRoleName 仍折叠 architect_*，那是成本归桶策略，与这里的模型归属是两件事。）
+func agentToRole(name string) string { return name }
 
 // promptCacheBase 从书目录派生稳定短哈希，作为提示词缓存身份前缀：同一本书
 // 跨进程重启共享路由桶，且不向 provider 泄露本地路径。角色后缀由调用方拼接，
@@ -138,6 +135,17 @@ func BuildWorkers(
 		tools.NewCheckConsistencyTool(store),
 		tools.NewCommitChapterTool(store, styleStats),
 	}
+	// polisher 只改不判：没有 plan_chapter / save_review / save_*。
+	// draft_chapter 保留给"结构性问题需要整段覆盖"，但它是整章重写权限，
+	// prompt 里要求优先 edit_chapter 并说明理由；归属检查仍由工具层把关。
+	polisherTools := []agentcore.Tool{
+		contextTool,
+		readChapter,
+		tools.NewDraftChapterTool(store),
+		tools.NewEditChapterTool(store),
+		tools.NewCheckConsistencyTool(store),
+		tools.NewCommitChapterTool(store, styleStats),
+	}
 	editorTools := []agentcore.Tool{
 		contextTool,
 		readChapter,
@@ -158,8 +166,10 @@ func BuildWorkers(
 		)
 	}
 
-	architectModel := models.ForRoleWithFailover("architect", reportFailover)
+	architectShortModel := models.ForRoleWithFailover("architect_short", reportFailover)
+	architectLongModel := models.ForRoleWithFailover("architect_long", reportFailover)
 	writerModel := models.ForRoleWithFailover("writer", reportFailover)
+	polisherModel := models.ForRoleWithFailover("polisher", reportFailover)
 	editorModel := models.ForRoleWithFailover("editor", reportFailover)
 
 	// ContextManager 由工厂每次调用重建，窗口随模型 swap 动态跟随（见下方工厂）。
@@ -174,6 +184,10 @@ func BuildWorkers(
 	editorProvider, editorModelName, _ := models.CurrentSelection("editor")
 	editorContextWindow, editorSource := cfg.ResolveContextWindow(editorProvider, editorModelName)
 	bootstrap.LogContextWindowChoice("editor", editorModelName, editorContextWindow, editorSource)
+
+	polisherProvider, polisherModelName, _ := models.CurrentSelection("polisher")
+	polisherContextWindow, polisherSource := cfg.ResolveContextWindow(polisherProvider, polisherModelName)
+	bootstrap.LogContextWindowChoice("polisher", polisherModelName, polisherContextWindow, polisherSource)
 
 	// modelLookup 写入 session 时给每条 assistant 消息附 _meta:{provider,model}，
 	// 让 replay 不再依赖"当前 ModelSet"来反推历史 cost，运行中切换模型也能精确算。
@@ -206,16 +220,17 @@ func BuildWorkers(
 			return newRoleContextManager(profile, model, window, contextTool.Name())
 		}
 	}
-	architectThinking, _ := ResolveThinkingForModel(architectModel, roleThinking(cfg, "architect"))
+	architectShortThinking, _ := ResolveThinkingForModel(architectShortModel, roleThinking(cfg, "architect_short"))
+	architectLongThinking, _ := ResolveThinkingForModel(architectLongModel, roleThinking(cfg, "architect_long"))
 	architectShort := subagent.Config{
 		Name:                  "architect_short",
 		Description:           "短篇规划师：为单卷、单冲突、高密度故事生成紧凑设定与扁平大纲",
-		Model:                 architectModel,
+		Model:                 architectShortModel,
 		SystemPrompt:          assets.BuildArchitectPrompt(bundle.Prompts.ArchitectShort, bundle.References),
 		Tools:                 architectTools,
 		MaxTurns:              15,
 		MaxRetries:            subagentMaxRetries,
-		ThinkingLevel:         architectThinking,
+		ThinkingLevel:         architectShortThinking,
 		OnMessage:             onMsg,
 		CacheLastMessage:      "ephemeral",
 		PromptCacheKey:        cacheBase + "-architect_short",
@@ -228,12 +243,12 @@ func BuildWorkers(
 	architectLong := subagent.Config{
 		Name:                  "architect_long",
 		Description:           "长篇规划师：为连载型、可持续升级的故事生成分层设定与卷弧大纲",
-		Model:                 architectModel,
+		Model:                 architectLongModel,
 		SystemPrompt:          assets.BuildArchitectPrompt(bundle.Prompts.ArchitectLong, bundle.References),
 		Tools:                 architectLongTools,
 		MaxTurns:              20,
 		MaxRetries:            subagentMaxRetries,
-		ThinkingLevel:         architectThinking,
+		ThinkingLevel:         architectLongThinking,
 		OnMessage:             onMsg,
 		CacheLastMessage:      "ephemeral",
 		PromptCacheKey:        cacheBase + "-architect_long",
@@ -295,6 +310,25 @@ func BuildWorkers(
 		},
 	}
 
+	polisher := subagent.Config{
+		Name:                  "polisher",
+		Description:           "去 AI 味打磨者：只改文风，不改剧情事实",
+		Model:                 polisherModel,
+		SystemPrompt:          assets.BuildPolisherPrompt(bundle.Prompts.Polisher, bundle.References),
+		Tools:                 polisherTools,
+		MaxTurns:              20,
+		MaxRetries:            subagentMaxRetries,
+		ThinkingLevel:         resolvedRoleThinking(polisherModel, cfg, "polisher"),
+		StopAfterTools:        []string{"commit_chapter"},
+		OnMessage:             onMsg,
+		CacheLastMessage:      "ephemeral",
+		PromptCacheKey:        cacheBase + "-polisher",
+		ContextManagerFactory: roleContextFactory(polisherContextProfile),
+		StopGuardFactory: func(_, _ string) agentcore.StopGuard {
+			return guard.NewPolisherStopGuard(store, onGuardBlock)
+		},
+	}
+
 	editor := subagent.Config{
 		Name:                  "editor",
 		Description:           "审阅者：阅读原文，从结构和审美两个层面发现问题",
@@ -319,19 +353,14 @@ func BuildWorkers(
 		},
 	}
 
-	runner := subagent.NewRunner(architectShort, architectLong, writer, editor)
+	runner := subagent.NewRunner(architectShort, architectLong, writer, polisher, editor)
 
 	// 运行时联动各角色推理强度（/model 调整用）。
+	// 只负责"把这个 level 落到这个具体子代理"：按该子代理当前模型能力钳制后下发。
+	// 父角色（architect/writer/editor）没有自己的能量体，展开成子角色由 Host 侧完成。
 	applyThinking := func(role string, level agentcore.ThinkingLevel) {
-		switch role {
-		case "architect":
-			level, _ = ResolveThinkingForModel(models.ForRole("architect"), level)
-			runner.SetThinkingLevel("architect_short", level)
-			runner.SetThinkingLevel("architect_long", level)
-		case "writer", "editor":
-			level, _ = ResolveThinkingForModel(models.ForRole(role), level)
-			runner.SetThinkingLevel(role, level)
-		}
+		level, _ = ResolveThinkingForModel(models.ForRole(role), level)
+		runner.SetThinkingLevel(role, level)
 	}
 
 	return runner, restore, applyThinking

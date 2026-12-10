@@ -490,7 +490,21 @@ output/novel/meta/simulation_profile.json
 }
 ```
 
-可配置的角色：`architect` / `writer` / `editor`，以及导入管线的三个语义函数档位 `import_segment` / `import_analyze` / `import_synthesize`（未配置时落到 architect；可把机械性更强的切分指到更便宜的模型省成本）。语义裁定 Arbiter 统一使用 default 模型，当前不开放独立角色配置。
+可配置的角色（未显式配置时沿继承链上溯，最终落到 `default`）：
+
+| 角色 | 继承自 | 用途 |
+|---|---|---|
+| `architect` | `default` | 规划父角色 |
+| `architect_short` / `architect_long` | `architect` | 短篇 / 长篇规划师 |
+| `writer` | `default` | 写作父角色 |
+| `polisher` | `writer` | 去 AI 味打磨（只改文风，不改剧情） |
+| `editor` | `default` | 审阅父角色 |
+| `revision` | `editor` | `/sync` 修订分析 |
+| `simulate` / `style_skills` | `architect` | 仿写画像 / 风格 skill 提炼 |
+| `import_segment` / `import_analyze` / `import_synthesize` | `architect` | 导入管线语义函数档位 |
+| `arbiter` / `cocreate` / `rules_normalize` / `era_proposal` | `default` | 裁定 / 共创 / 规则归一化 / 时代术语 |
+
+继承是**解析期**行为：只配 `roles.writer` 时，`polisher` 自动同模型；把 `polisher` 单独指到更强或更便宜的角色后，父角色切换不影响它。现有配置无需修改。`/model` 面板可切换上表全部角色，并标注当前是"继承 X"还是已显式配置。
 
 #### 自定义代理
 
@@ -604,6 +618,21 @@ output/novel/meta/simulation_profile.json
 内置一份去 AI 味基线（出厂默认）：机械黑名单（套句 / 疲劳词，代码内置 `rules.SystemDefaults()`，commit 时确定性检查）+ 语义判据 `assets/references/anti-ai-tone.md`（注入 writer / editor 规避与举证）。
 
 想叠加自己的偏好**无需改源码**：在 `~/.ainovel/rules/` 目录（全局，放任意 `.md`，按文件名字典序合并）或 `./.ainovel/rules/` 目录（本书，同样放任意 `.md`，与全局同形态）里，**用大白话写偏好即可**（如「主角别写成圣母」「多用身体感知」「每章 3000 字左右」「不要出现『某种程度上』」）——零格式、零 YAML。系统会用模型把这些自然语言要求归一化成本书规则快照（字数范围 / 禁用词 / 疲劳词阈值等结构化约束 + 风格偏好），写作时自动遵循、提交时自动机械自检；常见 AI 套句与疲劳词的机械基线已内置，不写也能用，就近覆盖、与内置基线叠加生效。
+
+#### 主动打磨：`/deai`
+
+`/deai <章号|起-止>` 先做**确定性扫描**（0 次 LLM）：按词汇/句式/对话/跨章重复四个维度，把每章与本书基线对比，给出 `overall` 分数与维度分。达到阈值（默认 60）的章节列为候选，确认后进入打磨队列，由专用 `polisher` 子代理逐章改写：
+
+```
+/deai 1-40                     # 扫描并列出候选
+/deai 1-40 --all               # 强制包含范围内全部已完成章
+/deai 1-40 --yes               # 确认入队（候选超过 1 章时需显式确认）
+/deai report 1-40              # 查看已存报告的打磨前后对比
+```
+
+打磨护栏：只处理已完成且已入队的章；`edit_chapter` 定点替换优先；最后一次改动后必须 `check_consistency` 才能提交；字数变化须在 ±10% 内；正文与标题都没变时提交被拒绝。打磨提交走返工路径，不重写时间线/伏笔/关系等世界状态。`/deai` 只在引擎暂停或未启动时接受，书已完结需先 `/reopen`。
+
+扫描结果同时写入 `meta/ai_flavor.jsonl`，并注入 `novel_context`：writer/polisher 可据此自检，Architect 看到最近 10 章的趋势。报告只是事实，不写 Progress、不参与 Route、不自动触发返工。
 
 ### 自定义文风（Voice Layer）
 

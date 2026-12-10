@@ -153,7 +153,7 @@ func (h *Host) LoadEraProposalsFromTable(era string) (*storepkg.EraProposalDoc, 
 }
 
 func (h *Host) generateEraProposalsRetry(ctx context.Context, era string, onRetry func(llmretry.Event)) (*storepkg.EraProposalDoc, error) {
-	gen := userrules.NewEraGenerator(h.models.Default)
+	gen := userrules.NewEraGenerator(h.roleModel("era_proposal"))
 	if onRetry != nil {
 		gen = gen.WithRetryReporter(func(attempt int, delay time.Duration, err error) {
 			onRetry(llmretry.Event{Attempt: attempt, Delay: delay, Err: err})

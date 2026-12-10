@@ -27,7 +27,9 @@ func TestConfigResolveReasoningEffort(t *testing.T) {
 		{"editor", "low"},    // 角色不存在 → 顶层默认
 		{"", "low"},          // 空 → 顶层默认
 		{"default", "low"},   // default → 顶层默认
-		{"arbiter", "low"},   // 非配置角色（裁定恒随顶层默认）
+		{"arbiter", "low"},   // 未配置 → 继承链落到顶层默认
+		{"polisher", "high"}, // 未配置 → 继承 writer
+		{"revision", "low"},  // 未配置 → 继承 editor（editor 未配）→ 顶层默认
 	}
 	for _, c := range cases {
 		if got := cfg.ResolveReasoningEffort(c.role); got != c.want {
@@ -46,7 +48,7 @@ func TestConfigResolveReasoningEffort(t *testing.T) {
 }
 
 func TestValidateBaseRejectsNonConfigurableRoles(t *testing.T) {
-	for _, role := range []string{"coordinator", "arbiter"} {
+	for _, role := range []string{"coordinator", "architect_mid"} {
 		t.Run(role, func(t *testing.T) {
 			cfg := Config{
 				Provider:  "openrouter",

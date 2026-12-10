@@ -133,15 +133,27 @@ func Route(s State) *Instruction {
 	}
 
 	// 3. 重写/打磨队列优先（事实已在工具层落盘，Router 只照单派发）
+	//
+	// 打磨（polishing）是独立子代理：它只改不判，工具集不含 save_review/plan_chapter。
+	// 队列原因由写入方给出（Editor 判 polish 或 /deai 直接入队），Router 不重新裁定。
 	if len(p.PendingRewrites) > 0 {
 		ch := p.PendingRewrites[0]
-		verb := "重写"
 		if p.Flow == domain.FlowPolishing {
-			verb = "打磨"
+			return &Instruction{
+				Agent: "polisher",
+				Task: fmt.Sprintf(
+					"打磨第 %d 章：调用 novel_context(chapter=%d) 读取本章正文与上下文，"+
+						"按 reference_pack.references.anti_ai_tone 与 working_memory.style_skills 改写，再调用 commit_chapter 提交。"+
+						"只改不判：不要评审、不要规划、不要改动情节事实。",
+					ch, ch,
+				),
+				Reason:  fmt.Sprintf("打磨队列剩余 %d 章", len(p.PendingRewrites)),
+				Chapter: ch,
+			}
 		}
 		return &Instruction{
 			Agent:   "writer",
-			Task:    fmt.Sprintf("%s第 %d 章", verb, ch),
+			Task:    fmt.Sprintf("重写第 %d 章", ch),
 			Reason:  fmt.Sprintf("PendingRewrites 队列剩余 %d 章", len(p.PendingRewrites)),
 			Chapter: ch,
 		}

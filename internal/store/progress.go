@@ -366,6 +366,62 @@ func (s *ProgressStore) SetPendingRewrites(chapters []int, reason string) error 
 	})
 }
 
+// EnqueuePolish 把章节追加进打磨队列并置 Flow=polishing。
+//
+// 与 SetPendingRewrites 的区别：后者是"整体替换队列"（Editor 判定结果），
+// EnqueuePolish 是"用户主动追加"（/deai），必须保留已在队列中的返工章——
+// 覆盖会让 Editor 已判定的返工悄悄丢失。
+//
+// 语义约束：
+//   - 只接受已完成章节：未完成章还没有终稿，没有可打磨的正文；
+//   - 幂等：已在队列中的章不会重复入队；
+//   - Flow 迁移非法时拒绝（如返工进行中），不静默改写流程。
+func (s *ProgressStore) EnqueuePolish(chapters []int, reason string) (*domain.Progress, error) {
+	var latest *domain.Progress
+	err := s.io.WithWriteLock(func() error {
+		p, err := s.loadUnlocked()
+		if err != nil {
+			return err
+		}
+		if p == nil {
+			return fmt.Errorf("progress 未初始化: %w", errs.ErrToolPrecondition)
+		}
+		normalized, err := normalizePendingRewrites(chapters, p.CompletedChapters)
+		if err != nil {
+			return err
+		}
+		if len(normalized) == 0 {
+			return fmt.Errorf("打磨队列为空：需指定至少一个已完成章节: %w", errs.ErrToolPrecondition)
+		}
+		if err := domain.ValidateFlowTransition(p.Flow, domain.FlowPolishing); err != nil {
+			return err
+		}
+		existing := make(map[int]struct{}, len(p.PendingRewrites))
+		for _, ch := range p.PendingRewrites {
+			existing[ch] = struct{}{}
+		}
+		queue := append([]int(nil), p.PendingRewrites...)
+		for _, ch := range normalized {
+			if _, ok := existing[ch]; ok {
+				continue
+			}
+			existing[ch] = struct{}{}
+			queue = append(queue, ch)
+		}
+		p.PendingRewrites = queue
+		if reason != "" {
+			p.RewriteReason = reason
+		}
+		p.Flow = domain.FlowPolishing
+		if err := s.saveUnlocked(p); err != nil {
+			return err
+		}
+		latest = p
+		return nil
+	})
+	return latest, err
+}
+
 // ApplyReviewOutcome 原子应用审阅产生的流程状态。审阅语义由上层决定；Store 只负责
 // 落盘。reviewedChapter 是本次评审的章节号（非 arc/global 评审时传入，arc/global
 // 传 0）：逐章返工 pass 的游标在同一事务内推进。

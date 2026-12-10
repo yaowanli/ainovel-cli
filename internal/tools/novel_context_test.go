@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/voocel/ainovel-cli/internal/aiflavor"
 	"github.com/voocel/ainovel-cli/internal/domain"
 	"github.com/voocel/ainovel-cli/internal/rules"
 	"github.com/voocel/ainovel-cli/internal/store"
@@ -1264,5 +1265,48 @@ func TestContextToolComputesRuleViolationsFromAcceptedContent(t *testing.T) {
 	_ = json.Unmarshal(raw3, &result3)
 	if _, has := result3["rule_violations"]; has {
 		t.Fatal("规则更新后不应残留旧的 rule_violations")
+	}
+}
+
+// TestBuildAIFlavorInjectsChapterReport 章节路径把本章报告放进 episodic_memory；
+// planning 路径给最近趋势。报告是只读事实，缺失时静默跳过。
+func TestBuildAIFlavorInjectsChapterReport(t *testing.T) {
+	st := store.NewStore(t.TempDir())
+	if err := st.Init(); err != nil {
+		t.Fatal(err)
+	}
+	tool := newTestContextTool(st, References{}, "default")
+
+	// 未扫过：不注入任何字段。
+	result := map[string]any{}
+	tool.buildAIFlavor(result, "episodic_memory", 3, &contextReads{})
+	if _, ok := result["episodic_memory"]; ok {
+		t.Fatalf("无报告时不应注入: %#v", result)
+	}
+
+	if _, err := st.AIFlavor.Append(aiflavor.Report{Chapter: 3, Overall: 72}); err != nil {
+		t.Fatal(err)
+	}
+	result = map[string]any{}
+	tool.buildAIFlavor(result, "episodic_memory", 3, &contextReads{})
+	section, ok := result["episodic_memory"].(map[string]any)
+	if !ok {
+		t.Fatalf("episodic_memory 未注入: %#v", result)
+	}
+	report, ok := section["ai_flavor"].(*aiflavor.Report)
+	if !ok || report == nil || report.Chapter != 3 || report.Overall != 72 {
+		t.Fatalf("ai_flavor 内容错误: %#v", section["ai_flavor"])
+	}
+
+	// planning 路径：最近趋势按章号升序，带维度分。
+	result = map[string]any{}
+	tool.buildAIFlavor(result, "planning_memory", 0, &contextReads{})
+	planning, ok := result["planning_memory"].(map[string]any)
+	if !ok {
+		t.Fatalf("planning_memory 未注入: %#v", result)
+	}
+	trend, ok := planning["ai_flavor"].([]map[string]any)
+	if !ok || len(trend) != 1 || trend[0]["chapter"] != 3 {
+		t.Fatalf("趋势内容错误: %#v", planning["ai_flavor"])
 	}
 }

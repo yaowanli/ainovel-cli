@@ -135,31 +135,62 @@ type ModelSet struct {
 	config    Config
 }
 
-// ForRole 返回指定角色的模型，未配置时返回默认模型。
+// inheritTargetLocked 返回角色实际取用的配置来源：角色自身显式配置 → 沿 roleParents
+// 上溯 → "default"（核心默认模型）。返回"default"表示落到 ModelSet.Default。
+func (ms *ModelSet) inheritTargetLocked(role string) string {
+	if role == "" || role == "default" {
+		return "default"
+	}
+	// 循环上限 = 继承链长度；显式限界避免脏配置造成环。
+	for cur, hop := role, 0; cur != "" && cur != "default" && hop <= len(roleParents); cur, hop = roleParents[cur], hop+1 {
+		if _, ok := ms.models[cur]; ok {
+			return cur
+		}
+	}
+	return "default"
+}
+
+// inheritedFromLocked 返回角色生效的父角色名；角色自身显式配置或落到 default 时返回空串。
+func (ms *ModelSet) inheritedFromLocked(role string) string {
+	if role == "" || role == "default" {
+		return ""
+	}
+	if _, ok := ms.models[role]; ok {
+		return ""
+	}
+	resolved := ms.inheritTargetLocked(role)
+	if resolved == "default" {
+		return "default"
+	}
+	return resolved
+}
+
+// ForRole 返回指定角色的模型：自身未配置时沿继承链上溯，最终回退默认模型。
 func (ms *ModelSet) ForRole(role string) agentcore.ChatModel {
 	ms.mu.RLock()
 	defer ms.mu.RUnlock()
-	if m, ok := ms.models[role]; ok {
-		return m
+	resolved := ms.inheritTargetLocked(role)
+	if resolved == "default" {
+		return ms.Default
 	}
-	return ms.Default
+	return ms.models[resolved]
 }
 
 // ForRoleWithFailover 返回带有单次请求级 fallback 的角色模型。
-// 仅当该角色显式配置了 fallbacks 时生效；未配置时退化为普通模型。
+// 角色未显式配置时沿继承链上溯，fallback 列表同样继承（父角色的 fallbacks 对子角色生效）。
 func (ms *ModelSet) ForRoleWithFailover(role string, report FailoverReporter) agentcore.ChatModel {
 	ms.mu.RLock()
 	defer ms.mu.RUnlock()
-	primary, ok := ms.models[role]
-	if !ok {
+	resolved := ms.inheritTargetLocked(role)
+	if resolved == "default" {
 		return ms.Default
 	}
-	targets := ms.fallbacks[role]
-	if len(targets) == 0 {
+	primary := ms.models[resolved]
+	if len(ms.fallbacks[resolved]) == 0 {
 		return primary
 	}
 	return &failoverModel{
-		role: role, primary: primary, set: ms, report: report,
+		role: role, fallbackRole: resolved, primary: primary, set: ms, report: report,
 	}
 }
 
@@ -181,7 +212,8 @@ func (ms *ModelSet) Summary() string {
 }
 
 // CurrentSelection 返回角色当前生效的 provider/model。
-// role 为空或 "default" 时返回默认模型。
+// 第三个返回值表示该角色是否被显式配置：false 可能是继承自父角色，也可能落到 default。
+// role 为空或 "default" 时返回默认模型（恒为 true）。
 func (ms *ModelSet) CurrentSelection(role string) (provider, model string, explicit bool) {
 	ms.mu.RLock()
 	defer ms.mu.RUnlock()
@@ -193,8 +225,49 @@ func (ms *ModelSet) CurrentSelection(role string) (provider, model string, expli
 		provider, model = sw.Current()
 		return provider, model, true
 	}
-	provider, model = ms.Default.Current()
+	resolved := ms.inheritTargetLocked(role)
+	if resolved == "default" {
+		provider, model = ms.Default.Current()
+		return provider, model, false
+	}
+	provider, model = ms.models[resolved].Current()
 	return provider, model, false
+}
+
+// RoleRouting 是某角色当前生效的模型路由行（供 /diag、日志与 TUI 展示）。
+type RoleRouting struct {
+	Role     string
+	Provider string
+	Model    string
+	Explicit bool
+	// InheritedFrom 是生效来源角色：Explicit=true 或落到 default 时为空串。
+	InheritedFrom string
+}
+
+// RoutingTable 返回全部合法角色的生效路由，按角色名升序。
+// 纯读取，不触发任何模型创建或网络请求。
+func (ms *ModelSet) RoutingTable() []RoleRouting {
+	roles := KnownRoles()
+	rows := make([]RoleRouting, 0, len(roles))
+	for _, role := range roles {
+		provider, model, explicit := ms.CurrentSelection(role)
+		rows = append(rows, RoleRouting{
+			Role:          role,
+			Provider:      provider,
+			Model:         model,
+			Explicit:      explicit,
+			InheritedFrom: ms.InheritedFrom(role),
+		})
+	}
+	return rows
+}
+
+// InheritedFrom 返回角色生效的父角色名；角色显式配置时返回空串。
+// 落到 default 的角色返回 "default"（区别于"显式继承自某父角色"）。
+func (ms *ModelSet) InheritedFrom(role string) string {
+	ms.mu.RLock()
+	defer ms.mu.RUnlock()
+	return ms.inheritedFromLocked(role)
 }
 
 // Swap 切换默认模型或指定角色模型。
@@ -354,6 +427,15 @@ func NewModelSet(cfg Config) (*ModelSet, error) {
 		ms.fallbacks[role] = targets
 	}
 
+	// 继承路由只打 Debug：默认安装下大部分角色都是继承，Info 会被刷屏。
+	for _, row := range ms.RoutingTable() {
+		if row.InheritedFrom == "" {
+			continue
+		}
+		slog.Debug("角色模型继承", "module", "config", "role", row.Role,
+			"from", row.InheritedFrom, "provider", row.Provider, "model", row.Model)
+	}
+
 	return ms, nil
 }
 
@@ -399,10 +481,13 @@ func createModelFromConfig(providerKey, model string, pc ProviderConfig, cache m
 }
 
 type failoverModel struct {
-	role    string
-	primary *SwappableModel
-	set     *ModelSet
-	report  FailoverReporter
+	role string
+	// fallbackRole 是 fallback 列表的归属角色：角色继承时它与 role 不同
+	// （例如 polisher 继承 writer 的 fallbacks），回退查找必须按来源角色取。
+	fallbackRole string
+	primary      *SwappableModel
+	set          *ModelSet
+	report       FailoverReporter
 }
 
 func (m *failoverModel) Generate(ctx context.Context, messages []agentcore.Message, tools []agentcore.ToolSpec, opts ...agentcore.CallOption) (*agentcore.LLMResponse, error) {
@@ -539,7 +624,7 @@ func (m *failoverModel) pickFallback(current modelTarget, err error, requireJSON
 	reason := agentcore.FailoverReason(err)
 	var targets []modelTarget
 	if m.set != nil {
-		targets = m.set.fallbackTargets(m.role)
+		targets = m.set.fallbackTargets(m.fallbackRole)
 	}
 	for _, target := range targets {
 		if target.provider == current.provider && target.name == current.name {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -183,18 +184,56 @@ type RoleConfig struct {
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
-// knownRoles 支持的可配置角色名。Arbiter 当前不开放角色级配置，
-// 统一使用顶层默认模型（host.arbiterModel 用 models.Default）。
+// roleParents 描述角色继承链：角色未显式配置时沿 parent 上溯，最终落到 default。
+//
+// 这是纯内存映射，不落盘、不接受用户配置：用户只写自己关心的角色，其余自动跟随。
+// 继承是"解析期"行为——解析发生在每次取模型时，因此父角色被 /model 切换后，
+// 未显式配置的子角色自动跟随，已显式配置的子角色不受影响。
+//
 // import_* 是导入语义函数的模型档位旋钮（docs/import-pipeline.md §13.1）：
 // 未配置时落 architect，配置后可把机械性更强的函数指到更便宜档位。
-var knownRoles = map[string]bool{
-	"architect":         true,
-	"writer":            true,
-	"editor":            true,
-	"import_segment":    true,
-	"import_analyze":    true,
-	"import_synthesize": true,
+var roleParents = map[string]string{
+	"architect_short":   "architect",
+	"architect_long":    "architect",
+	"simulate":          "architect",
+	"style_skills":      "architect",
+	"import_segment":    "architect",
+	"import_analyze":    "architect",
+	"import_synthesize": "architect",
+	"polisher":          "writer",
+	"revision":          "editor",
+	"arbiter":           "default",
+	"cocreate":          "default",
+	"rules_normalize":   "default",
+	"era_proposal":      "default",
 }
+
+// knownRoles 支持的可配置角色名：三个核心角色 + 全部可继承子角色。
+var knownRoles = func() map[string]bool {
+	roles := map[string]bool{
+		"architect": true,
+		"writer":    true,
+		"editor":    true,
+	}
+	for role := range roleParents {
+		roles[role] = true
+	}
+	return roles
+}()
+
+// KnownRoles 返回按字典序排列的合法角色名。配置校验报错与 TUI 面板共用同一份清单，
+// 避免两处各维护一份导致"面板能选、配置不认"。
+func KnownRoles() []string {
+	roles := make([]string, 0, len(knownRoles))
+	for role := range knownRoles {
+		roles = append(roles, role)
+	}
+	sort.Strings(roles)
+	return roles
+}
+
+// RoleParent 返回角色的继承来源；没有继承关系时返回空串（核心角色）。
+func RoleParent(role string) string { return roleParents[role] }
 
 // Config 小说应用配置。
 type Config struct {
@@ -333,7 +372,7 @@ func (c *Config) ValidateBase() error {
 			return err
 		}
 		if !knownRoles[role] {
-			return fmt.Errorf("unknown role %q in roles config (valid: architect/writer/editor/import_segment/import_analyze/import_synthesize): %w", role, errs.ErrConfig)
+			return fmt.Errorf("unknown role %q in roles config (valid: %s): %w", role, strings.Join(KnownRoles(), "/"), errs.ErrConfig)
 		}
 		if rc.Provider == "" || rc.Model == "" {
 			return fmt.Errorf("role %q must have both provider and model: %w", role, errs.ErrConfig)
@@ -496,11 +535,13 @@ func (c Config) ResolveContextWindow(provider, modelName string) (int, ContextWi
 }
 
 // ResolveReasoningEffort 返回某角色生效的推理强度原始串（off/low/medium/high/xhigh/max 或空）。
-// 优先级：角色级 Roles[role].ReasoningEffort → 顶层默认 ReasoningEffort → ""（不覆盖，沿用模型/provider 默认）。
-// role 为空或 "default" 时直接取顶层默认。值的合法性由 agents.ParseThinkingLevel 把关。
+// 优先级：角色级 Roles[role].ReasoningEffort → 沿继承链上溯的父角色 → 顶层默认 ReasoningEffort
+// → ""（不覆盖，沿用模型/provider 默认）。role 为空或 "default" 时直接取顶层默认。
+// 值的合法性由 agents.ParseThinkingLevel 把关。
 func (c Config) ResolveReasoningEffort(role string) string {
-	if role != "" && role != "default" {
-		if rc, ok := c.Roles[role]; ok && rc.ReasoningEffort != "" {
+	// 继承链至多 len(roleParents)+1 跳，显式限界避免脏配置造成环。
+	for cur, hop := role, 0; cur != "" && cur != "default" && hop <= len(roleParents); cur, hop = roleParents[cur], hop+1 {
+		if rc, ok := c.Roles[cur]; ok && rc.ReasoningEffort != "" {
 			return rc.ReasoningEffort
 		}
 	}

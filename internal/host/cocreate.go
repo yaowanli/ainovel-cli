@@ -89,7 +89,7 @@ func coCreateStream(ctx context.Context, models *bootstrap.ModelSet, sessions *s
 		return CoCreateReply{}, fmt.Errorf("cocreate history is empty")
 	}
 
-	model := models.ForRole("thinking")
+	model := models.ForRole("cocreate")
 
 	msgs := []agentcore.Message{agentcore.SystemMsg(sysPrompt)}
 	for _, item := range history {

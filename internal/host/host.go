@@ -205,7 +205,7 @@ func New(cfg bootstrap.Config, bundle assets.Bundle, options ...NewOption) (*Hos
 		models:          models,
 		thinkingApplier: applyThinking,
 		writerRestore:   restore,
-		userRules:       userrules.NewService(store, models.Default, rulesOpts),
+		userRules:       userrules.NewService(store, newUsageTrackedModel(models.ForRole("rules_normalize"), "rules_normalize", usage.Record), rulesOpts),
 		rulesOpts:       rulesOpts,
 		usage:           usage,
 		usageCancel:     usageCancel,
@@ -281,7 +281,7 @@ func New(cfg bootstrap.Config, bundle assets.Bundle, options ...NewOption) (*Hos
 	h.engine = &engine{
 		store:           store,
 		workers:         workers,
-		arbiterModel:    newUsageTrackedModel(models.Default, "arbiter", usage.Record),
+		arbiterModel:    newUsageTrackedModel(models.ForRole("arbiter"), "arbiter", usage.Record),
 		failurePrompt:   bundle.Prompts.ArbiterFailure,
 		planStartPrompt: bundle.Prompts.ArbiterPlanStart,
 		style:           cfg.Style,
@@ -322,7 +322,7 @@ func (h *Host) PrepareUserRules(rawPrompt string) error {
 	// 超时落到既有 degraded 路径：宁可降级为 raw preferences 也不阻塞开书。
 	ctx, cancel := context.WithTimeout(h.runCtx, userRulesBuildTimeout)
 	defer cancel()
-	svc := userrules.NewService(h.store, h.models.Default, h.rulesOpts)
+	svc := userrules.NewService(h.store, h.roleModel("rules_normalize"), h.rulesOpts)
 	snap, err := runObservedStep(h.observer, "SYSTEM", "rules", "规则归一化",
 		func() (*rules.Snapshot, error) { return svc.Build(ctx, rawPrompt) })
 	if err != nil {
@@ -346,7 +346,7 @@ func (h *Host) ensureUserRules() {
 	// 同样必须可取消 + 有超时,否则恢复路径复现 issue #125 的静默卡死。
 	ctx, cancel := context.WithTimeout(h.runCtx, userRulesBuildTimeout)
 	defer cancel()
-	svc := userrules.NewService(h.store, h.models.Default, h.rulesOpts)
+	svc := userrules.NewService(h.store, h.roleModel("rules_normalize"), h.rulesOpts)
 	snap, err := svc.GetOrBuild(ctx)
 	if err != nil {
 		slog.Warn("用户规则快照读取/生成失败，运行时将退到内置默认", "module", "rules", "err", err)
@@ -764,7 +764,7 @@ func newInterventionFailureEvent(err error) Event {
 
 // arbiterModel 返回带用量追踪的裁定模型(token/成本进预算与 usage 系统)。
 func (h *Host) arbiterModel() agentcore.ChatModel {
-	return newUsageTrackedModel(h.models.Default, "arbiter", h.usage.Record)
+	return h.roleModel("arbiter")
 }
 
 // Continue 停机后用户在输入框输入时调用:干预裁定 + 确保引擎重新运行。
@@ -1317,12 +1317,8 @@ func (h *Host) SyncChapterRevisions(ctx context.Context) (*revision.Result, erro
 			return nil, err
 		}
 	}
-	model := h.models.ForRoleWithFailover("editor", func(ev bootstrap.FailoverEvent) {
-		slog.Warn("章节修订 provider 切换", "module", "revision", "role", ev.Role,
-			"reason", ev.Reason, "from", fmt.Sprintf("%s/%s", ev.FromProvider, ev.FromModel),
-			"to", fmt.Sprintf("%s/%s", ev.ToProvider, ev.ToModel), "err", ev.Err)
-	})
-	model = newUsageTrackedModel(model, "editor", h.usage.Record)
+	// /sync 的修订分析有自己的角色（默认继承 editor），可单独指到更便宜或更强的模型。
+	model := h.roleModel("revision")
 	service := revision.NewService(h.store, model, h.bundle.Prompts.RevisionAnalyze, h.styleStats)
 	return service.Sync(ctx)
 }

@@ -25,6 +25,7 @@ func (f *fakeModelRuntime) ConfiguredModelOptions(provider string) []host.Config
 func (f *fakeModelRuntime) CurrentModelSelection(role string) (string, string, bool) {
 	return f.curProvider, f.curModel, true
 }
+func (f *fakeModelRuntime) InheritedFrom(role string) string { return "" }
 func (f *fakeModelRuntime) AvailableThinking(role string) []agentcore.ThinkingLevel {
 	return f.available
 }

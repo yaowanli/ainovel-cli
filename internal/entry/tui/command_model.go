@@ -14,6 +14,7 @@ type modelRuntime interface {
 	ConfiguredProviders() []string
 	ConfiguredModelOptions(provider string) []host.ConfiguredModel
 	CurrentModelSelection(role string) (string, string, bool)
+	InheritedFrom(role string) string
 	AvailableThinking(role string) []agentcore.ThinkingLevel
 	CurrentThinking(role string) string
 	SwitchModel(role, provider, model string) error
@@ -34,12 +35,29 @@ type modelRoleOption struct {
 	Label string
 }
 
+// modelRoleOptions 是 /model 面板可切换的角色清单，顺序即 Tab 顺序：
+// 先按"创作主链路"，再按"辅助调用点"。architect/writer/editor 是继承父角色，
+// 不出现在面板里（配置文件中仍可写；面板展示的是真正会调用模型的角色）。
 var modelRoleOptions = []modelRoleOption{
 	{Key: "default", Label: "默认"},
 
-	{Key: "architect", Label: "Architect"},
-	{Key: "writer", Label: "Writer"},
-	{Key: "editor", Label: "Editor"},
+	{Key: "architect_short", Label: "规划·短篇"},
+	{Key: "architect_long", Label: "规划·长篇"},
+	{Key: "writer", Label: "写作"},
+	{Key: "editor", Label: "审阅"},
+	{Key: "polisher", Label: "去AI味"},
+
+	{Key: "revision", Label: "修订分析"},
+	{Key: "simulate", Label: "仿写画像"},
+	{Key: "style_skills", Label: "风格skill"},
+	{Key: "cocreate", Label: "共创对话"},
+	{Key: "arbiter", Label: "裁定"},
+
+	{Key: "rules_normalize", Label: "规则归一化"},
+	{Key: "era_proposal", Label: "时代术语"},
+	{Key: "import_segment", Label: "导入·切分"},
+	{Key: "import_analyze", Label: "导入·分析"},
+	{Key: "import_synthesize", Label: "导入·综合"},
 }
 
 type thinkingOption struct{ Key, Label string }
@@ -94,6 +112,9 @@ type modelSwitchState struct {
 	providers   []string
 	models      []host.ConfiguredModel
 	thinking    []thinkingOption
+	// inherited 是当前角色生效的继承来源（空=显式配置）。仅用于展示，
+	// 让用户看到"这个角色现在跟着谁"，而不是以为它在用别的模型。
+	inherited string
 	// initialThinkingKey 记录面板打开时该角色强度字段的初始选中值。仅当用户实际移动了
 	// 该字段才回写——存储的强度意图可能高于当前模型能力、面板无法呈现，不能因“没动”而误抹。
 	initialThinkingKey string
@@ -119,15 +140,35 @@ func newModelSwitchState(rt modelRuntime, roleHint string) *modelSwitchState {
 	return state
 }
 
+// normalizeRoleKey 把用户输入的角色名归一为面板可切换的 key。
+// 空串与 "default" 指默认模型；父角色名（architect/writer/editor）落到继承它的
+// 代表子角色上，避免"配置里能写、面板打不开"。
 func normalizeRoleKey(role string) string {
-	switch strings.ToLower(strings.TrimSpace(role)) {
-	case "", "default":
+	role = strings.ToLower(strings.TrimSpace(role))
+	if role == "" || role == "default" {
 		return "default"
-	case "architect", "writer", "editor":
-		return strings.ToLower(strings.TrimSpace(role))
-	default:
-		return ""
 	}
+	if isModelRoleKey(role) {
+		return role
+	}
+	if mapped, ok := parentRoleHint[role]; ok {
+		return mapped
+	}
+	return ""
+}
+
+// parentRoleHint 把继承父角色映射到面板上的代表子角色。
+var parentRoleHint = map[string]string{
+	"architect": "architect_short",
+}
+
+func isModelRoleKey(key string) bool {
+	for _, opt := range modelRoleOptions {
+		if opt.Key == key {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *modelSwitchState) role() string {
@@ -135,7 +176,15 @@ func (s *modelSwitchState) role() string {
 }
 
 func (s *modelSwitchState) roleLabel() string {
-	return modelRoleOptions[s.roleIdx].Label
+	label := modelRoleOptions[s.roleIdx].Label
+	switch s.inherited {
+	case "":
+		return label
+	case "default":
+		return label + "（继承默认）"
+	default:
+		return label + "（继承 " + s.inherited + "）"
+	}
 }
 
 func (s *modelSwitchState) provider() string {
@@ -211,7 +260,12 @@ func (s *modelSwitchState) cycle(delta int, rt modelRuntime) {
 }
 
 func (s *modelSwitchState) syncSelection(rt modelRuntime) {
-	provider, model, _ := rt.CurrentModelSelection(s.role())
+	provider, model, explicit := rt.CurrentModelSelection(s.role())
+	if explicit {
+		s.inherited = ""
+	} else {
+		s.inherited = rt.InheritedFrom(s.role())
+	}
 	if len(s.providers) > 0 {
 		s.providerIdx = 0
 		for i, candidate := range s.providers {

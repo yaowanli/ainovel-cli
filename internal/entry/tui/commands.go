@@ -153,6 +153,16 @@ func commandRegistryInstance() commandRegistry {
 			},
 		},
 		{
+			Name:        "deai",
+			Group:       "writing",
+			Usage:       "/deai <章号>|<起>-<止> [--all] [--yes] | report <范围>",
+			Description: "扫描并打磨已写章节的 AI 味：先出确定性报告，确认后由 polisher 改写",
+			Run: func(m Model, args []string) (tea.Model, tea.Cmd) {
+				next, _ := runDeai(m, args)
+				return next, nil
+			},
+		},
+		{
 			Name:        "rules",
 			Group:       "writing",
 			Usage:       "/rules <list|check|era|propose|proposals|adopt|reject>",

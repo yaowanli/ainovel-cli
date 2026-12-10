@@ -652,6 +652,8 @@ func agentOrder(name string) int {
 		return 2
 	case name == "writer":
 		return 3
+	case name == "polisher":
+		return 4
 	default:
 		return 9
 	}

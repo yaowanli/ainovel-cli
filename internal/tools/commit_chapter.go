@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/voocel/agentcore/schema"
+	"github.com/voocel/ainovel-cli/internal/aiflavor"
 	"github.com/voocel/ainovel-cli/internal/chapterfacts"
 	"github.com/voocel/ainovel-cli/internal/domain"
 	"github.com/voocel/ainovel-cli/internal/errs"
@@ -47,6 +49,9 @@ func (t *CommitChapterTool) chapterStyleDelta(chapter int) (domain.StyleDelta, e
 type commitOutput struct {
 	domain.CommitResult
 	RuleViolations []rules.Violation `json:"rule_violations,omitempty"`
+	// AIFlavor 是本章确定性 AI 味报告，供 writer 自检与 TUI 展示；
+	// 基线不足时 Overall 为 -1（报告仍含原始指标）。
+	AIFlavor *aiflavor.Report `json:"ai_flavor,omitempty"`
 }
 
 // commitArgs 是提交 Saga 的规范化结构化载荷。首次执行把它与正文快照一起写入
@@ -399,9 +404,11 @@ func (t *CommitChapterTool) Execute(_ context.Context, args json.RawMessage) (js
 		}
 	}
 
-	// 机械规则是输出的一部分，必须在 ProgressMarked 前固化，恢复时直接返回同一输出。
+	// 机械规则与 AI 味报告是输出的一部分，必须在 ProgressMarked 前固化，
+	// 恢复时直接返回同一输出。
 	violations := t.checkRules(content)
-	output, err := json.Marshal(commitOutput{CommitResult: result, RuleViolations: violations})
+	flavor := t.buildAIFlavor(a.Chapter, content, progress)
+	output, err := json.Marshal(commitOutput{CommitResult: result, RuleViolations: violations, AIFlavor: flavor})
 	if err != nil {
 		return nil, fmt.Errorf("marshal commit output: %w", err)
 	}
@@ -504,6 +511,38 @@ func (t *CommitChapterTool) rewriteChanged(chapter int, content, title string) (
 	return summary == nil || strings.TrimSpace(summary.Title) != strings.TrimSpace(title), nil
 }
 
+// polishLengthTolerance 是打磨允许的字数变化比例（相对原文）。
+// ±10% 足够容纳删套句、补一句毛边；再大就不再是"改文风"而是"改内容"。
+const polishLengthTolerance = 0.10
+
+// polishLengthMinRunes 是启用字数护栏的最小正文规模。短于这个量级时百分比
+// 没有统计意义（20→22 字就是 +10%），护栏只会误伤测试与极短场景。
+const polishLengthMinRunes = 200
+
+// validatePolishLength 校验打磨后正文相对原文的字数变化在容差内。
+// 原文缺失（终稿文件被删）时不拦截：事实层已经坏了，交给后续一致性链路报错，
+// 这里的职责只是防止打磨越界。
+func (t *CommitChapterTool) validatePolishLength(chapter int, content string) error {
+	original, err := t.store.Drafts.LoadChapterText(chapter)
+	if err != nil {
+		return fmt.Errorf("polish: load original chapter %d: %w: %w", chapter, errs.ErrStoreRead, err)
+	}
+	if strings.TrimSpace(original) == "" {
+		return nil
+	}
+	before := domain.WordCount(original)
+	after := domain.WordCount(content)
+	if before == 0 || before < polishLengthMinRunes {
+		return nil
+	}
+	change := math.Abs(float64(after-before)) / float64(before)
+	if change > polishLengthTolerance {
+		return fmt.Errorf("打磨后字数变化 %.1f%% 超出 ±%d%%（%d → %d 字）：打磨只改文风，不增删内容: %w",
+			change*100, int(polishLengthTolerance*100), before, after, errs.ErrToolPrecondition)
+	}
+	return nil
+}
+
 func (t *CommitChapterTool) appendCommitCheckpoint(chapter int) error {
 	_, err := t.store.Checkpoints.AppendArtifacts(
 		domain.ChapterScope(chapter), "commit",
@@ -517,12 +556,7 @@ func (t *CommitChapterTool) appendCommitCheckpoint(chapter int) error {
 // checkRules 对章节正文做机械检查：内置产品底线 Lint（机制残留，始终执行）
 // + 用户规则 Check（读本书快照的 structured；快照缺失退到内置默认，保证机械底线始终在）。
 func (t *CommitChapterTool) checkRules(text string) []rules.Violation {
-	violations := rules.Lint(text)
-	structured := rules.SystemDefaults().Structured
-	if snap, err := t.store.UserRules.Load(); err == nil && snap != nil {
-		structured = snap.Structured
-	}
-	return append(violations, rules.Check(text, structured)...)
+	return append(rules.Lint(text), rules.Check(text, t.structuredRules())...)
 }
 
 // executeRewriteCommit 处理打磨/重写章节的提交：覆盖终稿与摘要、更新字数、drain 队列。
@@ -554,6 +588,15 @@ func (t *CommitChapterTool) executeRewriteCommit(a commitArgs, progress *domain.
 	}
 
 	if pending.Stage == domain.CommitStageStarted {
+		// 2b. 打磨的字数护栏：去 AI 味是改写，不是缩编或扩写。超出 ±10% 直接拒绝，
+		// 防止 polisher 把一章"打磨"成摘要或灌水成两章。只在真正写入前判定；
+		// 恢复重放时 pending.DraftContent 与已落盘终稿一致，不会误伤。
+		if pending.RewriteMode == "polish" {
+			if err := t.validatePolishLength(chapter, content); err != nil {
+				return nil, err
+			}
+		}
+
 		// 3. 先构造完整候选记录集并重放校验。旧实现先覆盖记录再重建投影，
 		// 一旦事实链不闭合就会把失败载荷留在磁盘上，后续重试永远读到坏基线。
 		existing, err := t.store.ChapterRecords.Load(chapter)
@@ -690,12 +733,14 @@ func (t *CommitChapterTool) executeRewriteCommit(a commitArgs, progress *domain.
 		}
 	}
 
-	// 同主路径：rewrite/polish 也返回基于当前正文的机械检查结果。
+	// 同主路径：rewrite/polish 也返回基于当前正文的机械检查与 AI 味结果。
 	violations := t.checkRules(content)
+	flavor := t.buildAIFlavor(chapter, content, latest)
 	output, err := json.Marshal(map[string]any{
 		"chapter": chapter, "rewritten": true, "mode": mode, "word_count": wordCount,
 		"remaining_queue": remaining, "queue_drained": drained, "next_chapter": nextChapter,
 		"flow": flow, "book_complete": bookComplete, "rule_violations": violations,
+		"ai_flavor": flavor,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("rewrite: marshal output: %w", err)

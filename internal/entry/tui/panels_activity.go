@@ -214,7 +214,7 @@ func eventAgentColor(agent string) lipgloss.AdaptiveColor {
 	switch {
 	case strings.HasPrefix(agent, "architect"):
 		return colorAccent2
-	case agent == "writer":
+	case agent == "writer" || agent == "polisher":
 		return colorTool
 	case agent == "editor":
 		return colorReview

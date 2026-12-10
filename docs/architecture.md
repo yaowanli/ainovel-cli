@@ -80,7 +80,7 @@ UI、诊断、事件日志都是从事件流 / 只读工件投影出来的被动
    ├── 干预路径             Steer/Continue → Arbiter 裁定 → 动作执行(即时/边界提交)
    └── usage / 预算 / 停靠点 / 模型管理
         │ 程序化调用 subagent.Runner.Run（进度经 ctx ToolProgress 中继）
-[architect_short/long · writer · editor]（各自独立 run + context + 模型）
+[architect_short/long · writer · polisher · editor]（各自独立 run + context + 模型）
         │ 工具调用
 [Tools]  novel_context · read_chapter · plan_chapter · draft_chapter · edit_chapter
          check_consistency · commit_chapter · save_review · save_arc_summary
@@ -236,17 +236,17 @@ Artifact 在 `store/outline.go` `drafts.go` `summaries.go` `characters.go` `worl
 
 ### 6.1 装配与运行
 
-`agents.BuildWorkers`（`internal/agents/build.go`）把三类 Worker 装配为一个 `subagent.Runner`：Engine 直接调用 `Run(agent, task)`，每次调用是一个完整的 `agentcore.AgentLoop`（独立 context、独立模型、独立重试）。全部装配一次生效：角色模型 + failover、prompt cache key（每 spawn 自增 #seq）、ThinkingLevel、UsageRecorder/SessionLogger（OnMessage）、Writer ContextManagerFactory（窗口随 /model 切换自动重建）、RestorePack、StopGuardFactory、StopAfterTools。
+`agents.BuildWorkers`（`internal/agents/build.go`）把四类 Worker（architect_short/long、writer、polisher、editor）装配为一个 `subagent.Runner`：Engine 直接调用 `Run(agent, task)`，每次调用是一个完整的 `agentcore.AgentLoop`（独立 context、独立模型、独立重试）。全部装配一次生效：角色模型 + failover、prompt cache key（每 spawn 自增 #seq）、ThinkingLevel、UsageRecorder/SessionLogger（OnMessage）、Writer ContextManagerFactory（窗口随 /model 切换自动重建）、RestorePack、StopGuardFactory、StopAfterTools。
 
 Worker 进度由两类事实投影：`AgentLoop` 原始事件界定模型响应生命周期，`ToolProgress` 中继工具执行、流式正文、thinking、retry 与 context。模型生成工具参数归于 MODEL，只有真正进入 `ToolExecStart` 后才计入 TOOL。
 
 ```
-Engine ── Runner.Run(agent, task) ──▶ architect_short/long · writer · editor
+Engine ── Runner.Run(agent, task) ──▶ architect_short/long · writer · polisher · editor
                                           │ 工具调用
                                         Store（协作媒介，Worker 之间不直接通信）
 ```
 
-`bootstrap.ModelSet` 支持角色级模型：architect/writer/editor 各自独立配置 + provider failover。Writer 跑 Sonnet 而不是 Opus 在 200 章长篇上能省一个数量级成本。Arbiter 统一使用 Default 模型（经 usageTrackedModel 计费），当前不开放独立角色配置。
+`bootstrap.ModelSet` 支持角色级模型与继承链：显式配置优先，未配置时沿 parent 上溯（`architect_short/long → architect`、`polisher → writer`、`revision → editor`、辅助调用点 → `default`），最终落到 default。Writer 跑 Sonnet 而不是 Opus 在 200 章长篇上能省一个数量级成本；polisher 默认跟随 writer，也可单独指到更便宜或更擅长改稿的模型。Arbiter / 规则归一化 / 共创 / 时代术语等辅助 LLM 调用点同样按角色取模型并计费。
 
 ### 6.2 三类协作模式
 

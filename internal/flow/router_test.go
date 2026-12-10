@@ -117,12 +117,15 @@ func TestRoute_PendingRewritesFirst(t *testing.T) {
 	}
 }
 
-func TestRoute_PendingPolishingVerb(t *testing.T) {
+func TestRoute_PendingPolishingGoesToPolisher(t *testing.T) {
 	p := writingProgress([]int{1}, domain.FlowPolishing)
 	p.PendingRewrites = []int{2}
 	got := Route(State{Progress: p})
-	if got == nil || got.Task != "打磨第 2 章" {
-		t.Fatalf("expected polish verb, got %+v", got)
+	if got == nil || got.Agent != "polisher" || got.Chapter != 2 {
+		t.Fatalf("打磨队列必须派给 polisher，got %+v", got)
+	}
+	if !strings.Contains(got.Task, "打磨第 2 章") {
+		t.Fatalf("打磨任务应带章号，got %q", got.Task)
 	}
 }
 

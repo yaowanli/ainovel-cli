@@ -179,3 +179,90 @@ func NewEditorStopGuard(st *store.Store, task string, onBlock BlockHook) agentco
 			staticBlockMsg("你必须调用 save_review / save_arc_summary / save_volume_summary 之一落盘结果后才能结束。"), onBlock)
 	}
 }
+
+// NewPolisherStopGuard 要求 polisher 本轮按"改 → 校验 → 提交"的顺序收尾。
+//
+// 与 writer 的差别在**顺序**：writer 可以重写整章，polisher 只做定点打磨，
+// 所以必须保证最后一次 edit_chapter/draft_chapter 之后确实跑过 check_consistency
+// ——否则改完不校验就提交，一致性风险直接进终稿。这里按 checkpoint 的 Seq
+// 判定先后，而不是只看"是否出现过"。
+//
+// 空操作（正文与标题都没变）由 commit_chapter 的 rewriteChanged 拒绝，不在这里
+// 重复实现：guard 只约束收尾顺序，不承担业务校验。
+func NewPolisherStopGuard(st *store.Store, onBlock BlockHook) agentcore.StopGuard {
+	var baseline int64
+	if cp := st.Checkpoints.LatestGlobal(); cp != nil {
+		baseline = cp.Seq
+	}
+	var consecutive atomic.Int32
+	var lastBlockSeq atomic.Int64
+	lastBlockSeq.Store(-1)
+	return func(_ context.Context, info agentcore.StopInfo) agentcore.StopDecision {
+		if _, hard := hardStopReasons[info.Message.StopReason]; hard {
+			slog.Error("subagent stop_guard 检测到不可恢复停机，立即升级",
+				"module", "agent.guard", "agent", "polisher",
+				"turn", info.TurnIndex, "stop_reason", info.Message.StopReason)
+			if onBlock != nil {
+				onBlock("polisher", "hard_stop", consecutive.Load())
+			}
+			return agentcore.StopDecision{Allow: false, Escalate: true}
+		}
+		var (
+			lastContentSeq int64
+			lastCheckSeq   int64
+			committed      bool
+			latestSeq      = baseline
+		)
+		for _, cp := range st.Checkpoints.All() {
+			if cp.Seq <= baseline {
+				continue
+			}
+			if cp.Seq > latestSeq {
+				latestSeq = cp.Seq
+			}
+			switch cp.Step {
+			case "edit", "draft":
+				lastContentSeq = cp.Seq
+			case "consistency_check":
+				lastCheckSeq = cp.Seq
+			case "commit":
+				committed = true
+			}
+		}
+		if committed {
+			consecutive.Store(0)
+			return agentcore.StopDecision{Allow: true}
+		}
+		if prev := lastBlockSeq.Load(); prev >= 0 && latestSeq > prev {
+			consecutive.Store(0)
+		}
+		lastBlockSeq.Store(latestSeq)
+		n := consecutive.Add(1)
+		if n > subagentMaxConsecutiveBlocks {
+			slog.Error("subagent stop_guard 连续阻拦超限，升级为终止",
+				"module", "agent.guard", "agent", "polisher", "turn", info.TurnIndex, "consecutive", n)
+			if onBlock != nil {
+				onBlock("polisher", "escalated", n)
+			}
+			return agentcore.StopDecision{Allow: false, Escalate: true}
+		}
+		slog.Warn("subagent stop_guard 拦截 end_turn",
+			"module", "agent.guard", "agent", "polisher", "turn", info.TurnIndex, "consecutive", n)
+		if onBlock != nil {
+			onBlock("polisher", "blocked", n)
+		}
+		return agentcore.StopDecision{Allow: false, InjectMessage: polisherBlockMsg(lastContentSeq, lastCheckSeq)}
+	}
+}
+
+// polisherBlockMsg 按已发生的步骤给出下一步，避免笼统催促导致模型反复试探。
+func polisherBlockMsg(lastContentSeq, lastCheckSeq int64) string {
+	switch {
+	case lastContentSeq == 0:
+		return "禁止结束：本轮尚未做任何打磨。请先调用 novel_context(chapter=N) 与 read_chapter 读取本章，再用 edit_chapter 定点修改；改完必须 check_consistency 后 commit_chapter 提交。"
+	case lastCheckSeq < lastContentSeq:
+		return "禁止结束：正文已改但未在改动之后做一致性校验。请先调用 check_consistency，再调用 commit_chapter 提交打磨结果。"
+	default:
+		return "禁止结束：打磨结果只差提交。请立即调用 commit_chapter；若它返回错误（如未进入返工队列、字数变化超限），按错误信息处理后再重试。"
+	}
+}

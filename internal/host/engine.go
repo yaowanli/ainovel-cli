@@ -553,7 +553,9 @@ func (e *engine) pauseStuck(kind string, inst *flow.Instruction, body string) {
 // 这条指令时不出队的话,重启会立刻重放同一条死指令,把整本书永久锁死(issue #110)。
 // 返回 true 表示确实出队了。
 func (e *engine) dropStuckRewrite(inst *flow.Instruction) bool {
-	if inst == nil || inst.Agent != "writer" || inst.Chapter <= 0 {
+	// writer（重写）与 polisher（打磨）都以 PendingRewrites 为队列；任一卡死都要出队，
+	// 否则重启会重放同一条死指令。polisher 出队只损失一次打磨机会，终稿保持上一版。
+	if inst == nil || (inst.Agent != "writer" && inst.Agent != "polisher") || inst.Chapter <= 0 {
 		return false
 	}
 	progress, err := e.store.Progress.Load()

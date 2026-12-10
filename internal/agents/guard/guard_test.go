@@ -223,3 +223,44 @@ func TestEditorStopGuard_TaskAware(t *testing.T) {
 		}
 	})
 }
+
+// TestPolisherStopGuard_EnforcesEditThenCheckOrder 锁定打磨收尾顺序：
+// 必须在最后一次正文改动之后做一致性检查，只差提交时才催 commit。
+func TestPolisherStopGuard_EnforcesEditThenCheckOrder(t *testing.T) {
+	s := newTestStore(t)
+	guard := NewPolisherStopGuard(s, nil)
+	normalStop := agentcore.StopInfo{TurnIndex: 1, Message: agentcore.Message{StopReason: agentcore.StopReasonStop}}
+
+	d := guard(context.Background(), normalStop)
+	if d.Allow || !strings.Contains(d.InjectMessage, "edit_chapter") {
+		t.Fatalf("无改动时应引导 edit_chapter，got %#v", d)
+	}
+
+	// 先检查、后改动：旧的 check 不能放行。
+	if _, err := s.Checkpoints.Append(domain.ChapterScope(1), "consistency_check", "meta/checks/01.json", "c1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Checkpoints.Append(domain.ChapterScope(1), "edit", "drafts/01.draft.md", "e1"); err != nil {
+		t.Fatal(err)
+	}
+	d = guard(context.Background(), normalStop)
+	if d.Allow || !strings.Contains(d.InjectMessage, "check_consistency") {
+		t.Fatalf("改动后必须重新校验，got %#v", d)
+	}
+
+	// 改动之后再检查：只差提交。
+	if _, err := s.Checkpoints.Append(domain.ChapterScope(1), "consistency_check", "meta/checks/01.json", "c2"); err != nil {
+		t.Fatal(err)
+	}
+	d = guard(context.Background(), normalStop)
+	if d.Allow || !strings.Contains(d.InjectMessage, "commit_chapter") {
+		t.Fatalf("校验完成后应催提交，got %#v", d)
+	}
+
+	if _, err := s.Checkpoints.Append(domain.ChapterScope(1), "commit", "chapters/01.md", "m1"); err != nil {
+		t.Fatal(err)
+	}
+	if d := guard(context.Background(), normalStop); !d.Allow {
+		t.Fatalf("提交后应放行，got %#v", d)
+	}
+}

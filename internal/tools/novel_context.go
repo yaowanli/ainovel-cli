@@ -136,9 +136,11 @@ func (t *ContextTool) Execute(_ context.Context, args json.RawMessage) (json.Raw
 	if a.Chapter > 0 {
 		t.buildSimulationProfile(result, "working_memory", reads)
 		t.buildStyleSkills(result, "working_memory", reads)
+		t.buildAIFlavor(result, "episodic_memory", a.Chapter, reads)
 	} else {
 		t.buildSimulationProfile(result, "planning_memory", reads)
 		t.buildStyleSkills(result, "planning_memory", reads)
+		t.buildAIFlavor(result, "planning_memory", 0, reads)
 	}
 
 	userRules := t.buildUserRules(result, reads)

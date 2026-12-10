@@ -35,6 +35,11 @@ func (h *Host) CurrentModelSelection(role string) (string, string, bool) {
 	return h.models.CurrentSelection(role)
 }
 
+// InheritedFrom 返回角色生效的继承来源（"default"/父角色名）；显式配置时为空串。
+func (h *Host) InheritedFrom(role string) string {
+	return h.models.InheritedFrom(role)
+}
+
 func (h *Host) SwitchModel(role, provider, model string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -83,9 +88,27 @@ func (h *Host) SwitchModel(role, provider, model string) error {
 	return nil
 }
 
-// concreteThinkingRoles 是可应用推理强度的具体角色（与 agents.ApplyThinking 路由一致）。
-// 调 default 时按各角色 ResolveReasoningEffort 逐个重新应用。
-var concreteThinkingRoles = []string{"architect", "writer", "editor"}
+// concreteThinkingRoles 是可应用推理强度的具体子代理，与 agents.ApplyThinking 一一对应。
+//
+// 只列"有能量体"的角色：architect / writer / editor 是配置继承的父角色，没有自己的
+// subagent，对它们下发的强度要展开成继承它的具体角色（见 thinkingChildrenOf）。
+// 调 default 时按 concreteThinkingRoles 逐个重新应用。
+var concreteThinkingRoles = []string{"architect_short", "architect_long", "writer", "polisher", "editor"}
+
+// thinkingChildrenOf 返回继承链上经过 role 的具体子代理。
+// 用于 /model 对父角色下发推理强度时展开到真正会调用模型的子代理。
+func thinkingChildrenOf(role string) []string {
+	var out []string
+	for _, leaf := range concreteThinkingRoles {
+		for cur, hop := bootstrap.RoleParent(leaf), 0; cur != "" && hop <= 16; cur, hop = bootstrap.RoleParent(cur), hop+1 {
+			if cur == role {
+				out = append(out, leaf)
+				break
+			}
+		}
+	}
+	return out
+}
 
 // CurrentThinking 返回某角色当前生效的推理强度原始串（供 /model 面板同步当前值）。
 func (h *Host) CurrentThinking(role string) string {
@@ -118,6 +141,14 @@ func (h *Host) applyThinkingLocked(role string) {
 	role = strings.ToLower(strings.TrimSpace(role))
 	if role == "" || role == "default" {
 		for _, r := range concreteThinkingRoles {
+			h.thinkingApplier(r, h.resolveThinkingForRoleLocked(r))
+		}
+		return
+	}
+	// 父角色没有自己的 subagent：下发到继承它的具体角色，各自按自己的
+	// ResolveReasoningEffort（自身显式 > 父角色 > 顶层默认）重新解析。
+	if children := thinkingChildrenOf(role); len(children) > 0 {
+		for _, r := range children {
 			h.thinkingApplier(r, h.resolveThinkingForRoleLocked(r))
 		}
 		return
@@ -172,4 +203,18 @@ func (h *Host) SetRoleThinking(role, level string) error {
 		Level:    "info",
 	})
 	return nil
+}
+
+// roleModel 返回按角色解析的模型：继承链解析 + provider failover + 用量按角色记账。
+// 所有"辅助 LLM 调用点"（Arbiter / 规则归一化 / 时代术语 / 共创 / 仿写 / 风格 skill /
+// 修订分析）都应经这里取模型，避免硬编码 models.Default 导致无法按角色配模型。
+func (h *Host) roleModel(role string) agentcore.ChatModel {
+	model := h.models.ForRoleWithFailover(role, func(ev bootstrap.FailoverEvent) {
+		slog.Warn("provider 切换", "module", "model", "role", ev.Role,
+			"reason", ev.Reason,
+			"from", ev.FromProvider+"/"+ev.FromModel,
+			"to", ev.ToProvider+"/"+ev.ToModel,
+			"err", ev.Err)
+	})
+	return newUsageTrackedModel(model, role, h.usage.Record)
 }

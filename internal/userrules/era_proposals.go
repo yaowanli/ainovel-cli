@@ -96,8 +96,8 @@ type EraGenerator struct {
 	OnRetry func(attempt int, delay time.Duration, err error)
 }
 
-// NewEraGenerator 构造生成器。model 应为能力较强的模型（通常 models.Default），
-// 不必跟随写作的弱模型。
+// NewEraGenerator 构造生成器。model 应为能力较强的模型（Host 传 roles.era_proposal，
+// 默认继承顶层默认模型），不必跟随写作的弱模型。
 func NewEraGenerator(model agentcore.ChatModel) *EraGenerator {
 	return &EraGenerator{model: model}
 }
