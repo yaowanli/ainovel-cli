@@ -8,12 +8,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/voocel/agentcore"
 )
 
 const maxRetryDelay = 60 * time.Second
+
+// DefaultMaxElapsed 是请求层重试的最长窗口。可重试错误（429/5xx/网络抖动）
+// 持续出现时，最多重试这么久；超过即放弃，把错误交回上层裁定。
+//
+// 为什么需要上限：余额不足、额度耗尽这类 429 在适配器里同样标记为 retryable，
+// 没有窗口就会每分钟重试一次直到进程被杀，表面上像"卡死"，实际是无意义的消耗。
+const DefaultMaxElapsed = 10 * time.Minute
 
 // Generator 是请求重试所需的最小模型接口。
 type Generator interface {
@@ -31,11 +39,23 @@ type Event struct {
 type Config struct {
 	Agent   string
 	OnRetry func(Event)
+	// MaxElapsed 覆盖 DefaultMaxElapsed：0 用默认 10 分钟，负值表示不限
+	// （仅测试或需要长期等待的外部场景使用）。
+	MaxElapsed time.Duration
 }
 
 // Generate 调用 model.Generate。retryable 错误退避后持续重试，直到成功或
 // context 结束；非 retryable 错误立即返回。
 func Generate(ctx context.Context, model Generator, cfg Config, messages []agentcore.Message, opts ...agentcore.CallOption) (*agentcore.LLMResponse, error) {
+	maxElapsed := cfg.MaxElapsed
+	if maxElapsed == 0 {
+		maxElapsed = DefaultMaxElapsed
+	}
+	start := time.Now()
+	// expired 判定统一走这里：负值表示不限，避免每个分支重复写条件。
+	expired := func() bool {
+		return maxElapsed > 0 && time.Since(start) >= maxElapsed
+	}
 	for retry := 1; ; retry++ {
 		resp, err := model.Generate(ctx, messages, nil, opts...)
 		if err == nil {
@@ -47,8 +67,16 @@ func Generate(ctx context.Context, model Generator, cfg Config, messages []agent
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || !isRetryable(err) {
 			return nil, err
 		}
+		if expired() {
+			return nil, exhausted(err, maxElapsed)
+		}
 
 		delay := retryDelay(err, retry-1)
+		if maxElapsed > 0 {
+			if remaining := maxElapsed - time.Since(start); delay > remaining {
+				delay = remaining
+			}
+		}
 		event := Event{Attempt: retry, Delay: delay, Err: err}
 		if cfg.OnRetry != nil {
 			cfg.OnRetry(event)
@@ -70,7 +98,15 @@ func Generate(ctx context.Context, model Generator, cfg Config, messages []agent
 			return nil, ctx.Err()
 		case <-timer.C:
 		}
+		if expired() {
+			return nil, exhausted(err, maxElapsed)
+		}
 	}
+}
+
+// exhausted 包装放弃重试的原因，保留原始错误供错误分类与日志使用。
+func exhausted(err error, maxElapsed time.Duration) error {
+	return fmt.Errorf("持续重试 %s 仍失败，已放弃: %w", maxElapsed, err)
 }
 
 func isRetryable(err error) bool {

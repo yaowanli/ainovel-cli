@@ -23,7 +23,7 @@ func NewCheckConsistencyTool(store *store.Store) *CheckConsistencyTool {
 
 func (t *CheckConsistencyTool) Name() string { return "check_consistency" }
 func (t *CheckConsistencyTool) Description() string {
-	return "加载已写草稿和对照数据（世界规则、伏笔、关系、别名、最近摘要），供你检查一致性。必须在 draft_chapter 之后调用"
+	return "加载已写草稿和对照数据（世界规则、伏笔、关系、别名、最近摘要），供你检查一致性。必须在 draft_chapter 之后调用。除事实冲突外，还要检查对话归属：台词的说话人身份必须与场景一致，台词中的「我/你/这里/那边」指代必须指向正确的人或地点。"
 }
 func (t *CheckConsistencyTool) Label() string { return "一致性检查" }
 
