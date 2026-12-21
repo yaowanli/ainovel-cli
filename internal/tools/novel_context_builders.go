@@ -365,6 +365,13 @@ func (t *ContextTool) prepareChapterContext(chapter int, envelope *chapterContex
 		reads.require("book_contract", contractErr)
 	}
 
+	// BookCheck 生成的结构化返工简报：提交/完结阻断后挂在章上，供 Writer 精准修复。
+	if brief, briefErr := t.store.RepairBriefs.Load(chapter); briefErr == nil && brief != nil {
+		envelope.Working["repair_brief"] = brief
+	} else if briefErr != nil {
+		reads.require("repair_brief", briefErr)
+	}
+
 	// 是否正在重写本章：决定 novel_context 是否补"重写专用"事实。
 	isRewrite := progress != nil && slices.Contains(progress.PendingRewrites, chapter)
 
@@ -1142,5 +1149,30 @@ func buildChapterContractView(contract *domain.BookContract, chapter int) map[st
 	if len(contract.HardFacts) > 0 {
 		view["hard_facts"] = contract.HardFacts
 	}
+	if len(contract.Forbidden) > 0 {
+		view["forbidden"] = contract.Forbidden
+	}
+	if len(contract.Endings) > 0 {
+		var endings []domain.ContractEnding
+		for _, ending := range contract.Endings {
+			if endingAppliesToChapter(ending, chapter, contract.TotalChapters) {
+				endings = append(endings, ending)
+			}
+		}
+		if len(endings) > 0 {
+			view["endings"] = endings
+		}
+	}
 	return view
+}
+
+// endingAppliesToChapter 判断结局必备元素是否应在本章兑现（默认最后两章）。
+func endingAppliesToChapter(ending domain.ContractEnding, chapter, totalChapters int) bool {
+	if len(ending.Chapters) > 0 {
+		return slices.Contains(ending.Chapters, chapter)
+	}
+	if totalChapters <= 0 {
+		return true
+	}
+	return chapter == totalChapters || chapter == totalChapters-1
 }
