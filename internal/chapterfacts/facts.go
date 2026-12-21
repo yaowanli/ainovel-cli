@@ -51,6 +51,8 @@ func Properties(includeFeedback bool) []schema.Prop {
 		))).Required(),
 		schema.Property("hook_type", llmcontract.Nullable(schema.Enum("章末钩子", domain.HookTypes()...))).Required(),
 		schema.Property("dominant_strand", llmcontract.Nullable(schema.Enum("主导叙事线", domain.DominantStrands()...))).Required(),
+		schema.Property("scene_ids", llmcontract.Nullable(schema.Array("本章声明的书级契约 scene id（contract 存在时必填，与 plan_chapter 一致）", schema.String("")))).Required(),
+		schema.Property("beat_ids", llmcontract.Nullable(schema.Array("本章声明的书级契约 beat id（contract 存在时必填，与 plan_chapter 一致）", schema.String("")))).Required(),
 	}
 	if includeFeedback {
 		feedback := schema.Object(

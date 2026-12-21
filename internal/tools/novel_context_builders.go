@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/voocel/ainovel-cli/internal/bookcheck"
 	"github.com/voocel/ainovel-cli/internal/domain"
 	"github.com/voocel/ainovel-cli/internal/rules"
 )
@@ -357,6 +358,12 @@ func (t *ContextTool) prepareChapterContext(chapter int, envelope *chapterContex
 		reads.require("chapter_plan", chapterPlanErr)
 	}
 	state.chapterPlan = chapterPlan
+
+	if contract, contractErr := t.store.Contract.Load(); contractErr == nil && contract != nil {
+		envelope.Working["book_contract"] = buildChapterContractView(contract, chapter)
+	} else if contractErr != nil {
+		reads.require("book_contract", contractErr)
+	}
 
 	// 是否正在重写本章：决定 novel_context 是否补"重写专用"事实。
 	isRewrite := progress != nil && slices.Contains(progress.PendingRewrites, chapter)
@@ -1089,4 +1096,51 @@ func (t *ContextTool) buildArchitectReferences(envelope *architectContextEnvelop
 	}
 
 	envelope.References["references"] = t.architectReferences()
+}
+
+// buildChapterContractView 把书级契约里属于本章的场景/情节投影给 Writer，
+// 让它知道哪些场只能写片段、哪些场是本章正本，以及非 full 场景的字数预算。
+func buildChapterContractView(contract *domain.BookContract, chapter int) map[string]any {
+	ownedScenes := make([]map[string]any, 0)
+	hasFull := false
+	for _, scene := range contract.Scenes {
+		if scene.OwnerChapter != chapter {
+			continue
+		}
+		mode := string(scene.EffectiveMode())
+		if scene.EffectiveMode() == domain.SceneModeFull {
+			hasFull = true
+		}
+		ownedScenes = append(ownedScenes, map[string]any{
+			"id":      scene.ID,
+			"mode":    mode,
+			"time":    scene.Time,
+			"place":   scene.Place,
+			"summary": scene.Summary,
+			"beat_id": scene.BeatID,
+		})
+	}
+	ownedBeats := make([]map[string]any, 0)
+	for _, beat := range contract.Beats {
+		if beat.OwnerChapter != chapter {
+			continue
+		}
+		item := map[string]any{"id": beat.ID, "text": beat.Text}
+		if len(beat.Keywords) > 0 {
+			item["keywords"] = beat.Keywords
+		}
+		ownedBeats = append(ownedBeats, item)
+	}
+	view := map[string]any{
+		"owned_scenes": ownedScenes,
+		"owned_beats":  ownedBeats,
+	}
+	if len(ownedScenes) > 0 && !hasFull {
+		view["word_budget"] = bookcheck.DefaultConfig().MaxNonFullWords
+		view["scene_policy"] = "本章只拥有 cold_open/reference 场景：只能写片段/回指，不能重演完整场景；超过 budget 会被 BookCheck 判为 critical"
+	}
+	if len(contract.HardFacts) > 0 {
+		view["hard_facts"] = contract.HardFacts
+	}
+	return view
 }

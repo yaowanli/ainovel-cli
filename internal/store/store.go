@@ -37,6 +37,10 @@ type Store struct {
 	ChapterRecords *ChapterRecordStore
 	Revisions      *RevisionStore
 	AIFlavor       *AIFlavorStore
+	Contract       *ContractStore
+	Ledger         *LedgerStore
+	BookCheck      *BookCheckStore
+	RepairBriefs   *RepairBriefStore
 
 	crossMu sync.Mutex // 串行化跨域协调；不代表多个文件具备事务原子性
 }
@@ -79,6 +83,10 @@ func NewStore(dir string) *Store {
 		ChapterRecords: NewChapterRecordStore(newIO(dir)),
 		Revisions:      NewRevisionStore(newIO(dir)),
 		AIFlavor:       NewAIFlavorStore(newIO(dir)),
+		Contract:       NewContractStore(newIO(dir)),
+		Ledger:         NewLedgerStore(newIO(dir)),
+		BookCheck:      NewBookCheckStore(newIO(dir)),
+		RepairBriefs:   NewRepairBriefStore(newIO(dir)),
 	}
 }
 
@@ -236,6 +244,11 @@ func (s *Store) FoundationFingerprint() (string, error) {
 	}
 	if len(layered) > 0 {
 		files = append(files, "layered_outline.json", "meta/compass.json")
+	}
+	if _, err := os.Stat(filepath.Join(s.dir, "meta", "contract.json")); err == nil {
+		files = append(files, "meta/contract.json")
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("stat meta/contract.json: %w", err)
 	}
 
 	h := sha256.New()

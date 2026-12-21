@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -12,6 +13,10 @@ import (
 )
 
 const chapterRecordsDir = "meta/chapter_records"
+
+// ErrChapterRecordDigestMismatch 表示接纳记录里保存的正文摘要与 content 字段不一致，
+// 通常是记录被外部改写或旧版本写入留下了损坏记录。
+var ErrChapterRecordDigestMismatch = errors.New("content digest mismatch")
 
 type ChapterRecordStore struct {
 	io *IO
@@ -191,7 +196,7 @@ func validateChapterRecord(record domain.ChapterRecord) error {
 	case record.Origin != domain.ChapterOriginGenerated && record.Origin != domain.ChapterOriginUser && record.Origin != domain.ChapterOriginLegacy:
 		return fmt.Errorf("invalid chapter origin %q", record.Origin)
 	case record.ContentSHA256 != domain.ChapterContentSHA256(record.Content):
-		return fmt.Errorf("content digest mismatch")
+		return fmt.Errorf("%w", ErrChapterRecordDigestMismatch)
 	case record.AcceptedAt.IsZero():
 		return fmt.Errorf("accepted_at is required")
 	}

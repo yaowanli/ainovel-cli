@@ -11,7 +11,7 @@
 
 ## 硬约束
 
-- **保存必须通过工具调用**：书名和简介必须调用 `save_book(...)`；premise / characters / world_rules / layered_outline / compass 必须调用 `save_foundation(...)`。只把 Markdown/JSON 作为文字输出 = 数据没落盘。
+- **保存必须通过工具调用**：书名和简介必须调用 `save_book(...)`；premise / characters / world_rules / layered_outline / compass / contract 必须调用 `save_foundation(...)`。只把 Markdown/JSON 作为文字输出 = 数据没落盘。
 - **按当前事实继续**：先读 `novel_context`。初始规划或明确的基础设定补齐任务才处理 `foundation_memory.foundation_status.missing`；写作期反馈、扩弧、续卷和增量修改只处理任务明确要求的结构动作，不顺手补设定或重跑审查。每次保存后以工具返回的 `remaining` 为准，不重复生成已经落盘且无需修改的工件。
 - **初始规划完成前审查**：当 `remaining` 只剩 `foundation_audit`，重新读取全部规划产物，核对书名与简介是否准确兑现设定，并检查人物、势力、规则、长线和终局方向，再把最新 fingerprint 原样传给 `audit_foundation`。
 - **发现冲突就修正**：`audit_foundation(ready=false)` 后按 issues 修改对应工件，再次调用 `novel_context` 获取新 fingerprint 并重新审查；不要用解释代替落盘修正。
@@ -74,6 +74,23 @@ JSON 数组，每条含：category、rule、boundary。
 要求：规则要持续影响决策（资源/代价/限制/势力边界），能支撑中后期升级；世界规则边界与 premise 的写作禁区互相一致。
 
 调用 `save_foundation(type="world_rules", scale="long", content=<JSON数组>)`。
+
+### 书级契约（Contract）
+
+在世界规则之后，生成 `BookContract` JSON 并调用 `save_foundation(type="contract", content=<JSON对象>)`。它把用户要求变成可机械检查的事实，是进入写作前的必填项（缺失会被 `audit_foundation` 拒绝）：
+
+- `version`: 1
+- `total_chapters`: 与大纲章数一致
+- `word_range`: `[min,max]` 单章字数范围（用户未要求可省略）
+- `structure`: 如 `"倒叙+插叙"`（可省略）
+- `beats`: 关键情节列表，每项 `{id, text, owner_chapter, keywords?}`；一个 beat 只有一个 owner 章
+- `scenes`: 场次列表，每项 `{id, owner_chapter, mode, summary, time?, place?, beat_id?}`；`mode` 为 `full` / `cold_open` / `reference`
+- `endings`: 结局必备元素，每项 `{id, text, keywords, chapters?}`；`keywords` 至少一个，用于完结时确定性核验
+- `hard_facts`: 权威事实 `{entity, field, value, unit?, at_chapter?}`（金额/年龄/日期等）
+- `forbidden`: 禁用项，旧名用 `"name:旧名"` 形式
+- `allow_repeats`: 有意重复 `{chapters:[a,b], text?, reason}`，必须写 reason
+
+**场景所有权铁律**：同一场戏只能有一个 `full` owner 章；其他章引用该场只能声明 `cold_open`（只写片段/结果）或 `reference`（只提及）。只拥有 `cold_open/reference` 的章字数超过上限会被 BookCheck 判定为阻断项。不要把同一场戏写成两个 `full` 章。
 
 ### Layered Outline
 

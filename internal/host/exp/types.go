@@ -37,6 +37,9 @@ type Options struct {
 
 	// Overwrite 文件存在时是否覆盖；默认拒绝。
 	Overwrite bool
+
+	// Force 跳过导出前的 BookCheck 门禁（仍会落盘报告留痕）。
+	Force bool
 }
 
 // Deps 是 Run 所需依赖。仅 store；导出无需 LLM、prompt、bundle。

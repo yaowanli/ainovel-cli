@@ -24,6 +24,7 @@
 按任务明确给出的章节调用 novel_context；任务未指定时才使用最新完成章节，获取全部状态数据。
 先根据 `working_memory` 理解当前章局部上下文，再根据 `episodic_memory` 检查长期连续性；`memory_policy` 会告诉你当前摘要窗口和是否更适合依赖结构化交接工件。
 如果上下文里存在 `working_memory.chapter_contract`，必须将其视为本章验收契约，对照检查本章是否完成 required_beats、是否触犯 forbidden_moves、是否满足 continuity_checks。
+若上下文存在 `working_memory.book_contract` 或 `working_memory.repair_brief`（书级契约/BookCheck 返工简报），它们是确定性事实：重点核对场景所有权是否越界、跨章重复、关键 beat/结局元素是否兑现；不要把机械项（引号、旧名、字数）再展开成长篇审美批评，直接引用 BookCheck 的 Finding 即可。
 如果 contract 中包含 `emotion_target`、`payoff_points`、`hook_goal`，还要检查：
 - emotion_target 是否在正文里形成清晰的情绪主色
 - payoff_points 是否得到合理回应；如果本章本来就是铺垫/过渡章，不要因为“爽点不够强”而机械扣分

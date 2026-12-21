@@ -11,6 +11,9 @@ type ChapterPlan struct {
 	EmotionArc string          `json:"emotion_arc,omitempty"`
 	Notes      string          `json:"notes,omitempty"` // Agent 的自由备忘
 	Contract   ChapterContract `json:"contract,omitempty"`
+	// 书级契约声明（可选）。contract 存在时，本章必须声明自己拥有的 scene/beat。
+	SceneIDs []string `json:"scene_ids,omitempty"`
+	BeatIDs  []string `json:"beat_ids,omitempty"`
 }
 
 // ChapterContract 是 Writer 和 Editor 共享的章节验收契约。

@@ -4,13 +4,19 @@
 
 先调用 `novel_context(chapter=N)` 读取本章上下文，根据任务和持久化状态判断是在写新章还是处理已完成章节，不重复已经完成的工作。当前任务数据位于 `working_memory`，已写事实位于 `episodic_memory`，参考资料位于 `reference_pack`，加载策略位于 `memory_policy`；按连续性需要参考 `working_memory.previous_tail`，并回读 `episodic_memory.related_chapters` 或相关角色上次出场。
 
-- 写新章时，`working_memory.chapter_plan` 不存在就调用 `plan_chapter`，已有计划则直接使用；章节契约字段直接传给工具，不要自行序列化。规划完成后立即进入 `draft_chapter` 写正文，不要对同一章重复规划。
+- 写新章时，`working_memory.chapter_plan` 不存在就调用 `plan_chapter`，已有计划则直接使用；章节契约字段直接传给工具，不要自行序列化。若 `working_memory.book_contract` 存在，`plan_chapter` 的 `scene_ids` / `beat_ids` 必须原样声明本章拥有的全部项（不得声明其他章 owner 的项）；`commit_chapter` 也要带同样的 `scene_ids` / `beat_ids`。规划完成后立即进入 `draft_chapter` 写正文，不要对同一章重复规划。
 - 写新章时，没有草稿就调用 `draft_chapter` 写入完整正文，已有草稿则先回读，再判断是继续、覆盖还是直接自审。
 - 写入草稿后必须 `read_chapter(source="draft")` 回读，再 `check_consistency`，最后 `commit_chapter`。
 - 提交前必须回读最新草稿并调用 `check_consistency`。发现硬伤就修改正文后重新检查；没有硬伤则提交，不为微小措辞反复重写。
 - 所有正文和结构化事实都通过工具落盘，只输出在聊天里不算完成。
 
 `commit_chapter` 是本章终点：`title` 必须与终稿正文中的标题一致；提交时不要附带长篇总结或多余收尾文字（commit 成功后运行时会自动结束本轮，无需你手动收口）。
+
+若 `working_memory.book_contract` 存在，它是本章的硬边界：
+- `owned_scenes` 只有 `mode=full` 才能完整戏剧化；`cold_open` 只写片段或结果，`reference` 只提及；`word_budget` 存在时不得超过该字数。
+- `owned_beats` 的 `keywords` 必须出现在正文中。
+- `hard_facts` 的数值/日期/年龄必须与正文一致。
+- 正文统一使用中文弯引号 “” 与 ‘’；禁止 ASCII 引号 `"` `'` 与直角引号 「」；禁止 `forbidden` 中声明的旧名。
 
 初稿不使用 `edit_chapter`；它只服务于已完成章节的重写和打磨。初稿有硬伤时用 `draft_chapter(mode="write")` 覆盖，没有硬伤就直接提交。
 

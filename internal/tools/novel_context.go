@@ -445,6 +445,31 @@ func (t *ContextTool) foundationStatus() (map[string]any, error) {
 		}
 		status["fingerprint"] = fingerprint
 	}
+	contract, err := t.store.Contract.Load()
+	if err != nil {
+		return nil, err
+	}
+	if contract != nil {
+		status["contract"] = map[string]any{
+			"present": true,
+			"beats":   len(contract.Beats),
+			"scenes":  len(contract.Scenes),
+			"endings": len(contract.Endings),
+		}
+		status["contract_ready"] = true
+	} else {
+		status["contract"] = map[string]any{"present": false}
+		status["contract_ready"] = false
+	}
+	if len(missing) == 1 && missing[0] == "foundation_audit" {
+		if _, exists := status["fingerprint"]; !exists {
+			fingerprint, fpErr := t.store.FoundationFingerprint()
+			if fpErr != nil {
+				return nil, fpErr
+			}
+			status["fingerprint"] = fingerprint
+		}
+	}
 	if audit, err := t.store.Outline.LoadFoundationAudit(); err != nil {
 		return nil, err
 	} else if audit != nil && !audit.Ready {

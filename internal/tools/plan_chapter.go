@@ -46,6 +46,8 @@ func (t *PlanChapterTool) Schema() map[string]any {
 		schema.Property("emotion_target", schema.String("可选：本章希望读者主要感受到的情绪")),
 		schema.Property("payoff_points", schema.Array("可选：关键章希望回应的情节点或兑现点", schema.String(""))),
 		schema.Property("hook_goal", schema.String("可选：章末希望驱动的追读欲望或悬念目标")),
+		schema.Property("scene_ids", schema.Array("本章拥有的书级契约 scene id（contract 存在时必填，必须与 owner_chapter=本章 一致）", schema.String(""))),
+		schema.Property("beat_ids", schema.Array("本章拥有的书级契约 beat id（contract 存在时必填，必须与 owner_chapter=本章 一致）", schema.String(""))),
 	)
 }
 
@@ -70,6 +72,9 @@ func (t *PlanChapterTool) Execute(_ context.Context, args json.RawMessage) (json
 		})
 	}
 	if err := t.store.Progress.ValidateChapterWork(plan.Chapter); err != nil {
+		return nil, err
+	}
+	if err := t.validateBookContractPlan(plan); err != nil {
 		return nil, err
 	}
 	if err := EnsureChapterExpanded(t.store, plan.Chapter); err != nil {
@@ -115,6 +120,8 @@ func decodeChapterPlanArgs(args json.RawMessage) (domain.ChapterPlan, error) {
 		EmotionTarget    string   `json:"emotion_target"`
 		PayoffPoints     []string `json:"payoff_points"`
 		HookGoal         string   `json:"hook_goal"`
+		SceneIDs         []string `json:"scene_ids"`
+		BeatIDs          []string `json:"beat_ids"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return domain.ChapterPlan{}, err
@@ -137,5 +144,23 @@ func decodeChapterPlanArgs(args json.RawMessage) (domain.ChapterPlan, error) {
 			PayoffPoints:     a.PayoffPoints,
 			HookGoal:         a.HookGoal,
 		},
+		SceneIDs: a.SceneIDs,
+		BeatIDs:  a.BeatIDs,
 	}, nil
+}
+
+// validateBookContractPlan 校验 plan_chapter 对书级契约的声明：
+// contract 存在时，本章拥有所有权的 scene/beat 必须全部声明；不得声明其他章拥有的 id。
+func (t *PlanChapterTool) validateBookContractPlan(plan domain.ChapterPlan) error {
+	contract, err := t.store.Contract.Load()
+	if err != nil {
+		return fmt.Errorf("load contract: %w: %w", errs.ErrStoreRead, err)
+	}
+	if contract == nil {
+		return nil
+	}
+	if err := validateContractClaims(contract, plan.Chapter, plan.SceneIDs, plan.BeatIDs, "plan_chapter"); err != nil {
+		return err
+	}
+	return nil
 }

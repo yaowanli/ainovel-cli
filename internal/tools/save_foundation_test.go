@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -638,6 +639,9 @@ func completeBookSetup(t *testing.T) *store.Store {
 func TestSaveFoundationCompleteBookPushesPhaseComplete(t *testing.T) {
 	s := completeBookSetup(t)
 	for ch := 1; ch <= 2; ch++ {
+		if err := s.Drafts.SaveFinalChapter(ch, fmt.Sprintf("第%d章\n\n夜色沉沉，林舟推门而入。", ch)); err != nil {
+			t.Fatalf("SaveFinalChapter(%d): %v", ch, err)
+		}
 		if err := s.Progress.MarkChapterComplete(ch, 3000, "", ""); err != nil {
 			t.Fatalf("MarkChapterComplete(%d): %v", ch, err)
 		}
@@ -703,6 +707,9 @@ func TestSaveFoundationCompleteBookRejectsZeroChapters(t *testing.T) {
 func TestSaveFoundationCompleteBookRejectsOpenThreads(t *testing.T) {
 	s := completeBookSetup(t)
 	for ch := 1; ch <= 2; ch++ {
+		if err := s.Drafts.SaveFinalChapter(ch, fmt.Sprintf("第%d章\n\n夜色沉沉，林舟推门而入。", ch)); err != nil {
+			t.Fatalf("SaveFinalChapter(%d): %v", ch, err)
+		}
 		if err := s.Progress.MarkChapterComplete(ch, 3000, "", ""); err != nil {
 			t.Fatalf("MarkChapterComplete(%d): %v", ch, err)
 		}

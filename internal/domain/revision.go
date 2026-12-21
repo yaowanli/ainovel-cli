@@ -31,6 +31,9 @@ type ChapterFacts struct {
 	HookType            string              `json:"hook_type,omitempty"`
 	DominantStrand      string              `json:"dominant_strand,omitempty"`
 	Feedback            *OutlineFeedback    `json:"feedback,omitempty"`
+	// 书级契约声明（可选）。contract 存在时，本章必须声明自己拥有的 scene/beat。
+	SceneIDs []string `json:"scene_ids,omitempty"`
+	BeatIDs  []string `json:"beat_ids,omitempty"`
 }
 
 // StyleDelta 记录用户修订相对系统版本体现出的写作偏好。

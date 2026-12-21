@@ -60,6 +60,10 @@ func (t *AuditFoundationTool) Execute(_ context.Context, args json.RawMessage) (
 		return nil, fmt.Errorf("summary is required: %w", errs.ErrToolArgs)
 	}
 
+	contract, err := t.store.Contract.Load()
+	if err != nil {
+		return nil, fmt.Errorf("load contract: %w: %w", errs.ErrStoreRead, err)
+	}
 	missing, err := t.store.FoundationMissing()
 	if err != nil {
 		return nil, fmt.Errorf("load foundation state: %w: %w", errs.ErrStoreRead, err)
@@ -88,6 +92,32 @@ func (t *AuditFoundationTool) Execute(_ context.Context, args json.RawMessage) (
 		}
 	}
 
+	// 新书进入写作前必须已有合法 contract；语义审查本身仍可先落盘指导修正，
+	// 但 ready=true 的放行会被拒绝，直到 contract 落盘并重新审查。
+	if audit.Ready {
+		if contract == nil {
+			return nil, fmt.Errorf("基础设定尚缺 contract，请先调用 save_foundation type=contract 落盘书级契约（beats/scenes/endings/hard_facts/forbidden）: %w", errs.ErrToolPrecondition)
+		}
+		outlineTotal := 0
+		if volumes, lerr := t.store.Outline.LoadLayeredOutline(); lerr == nil && len(volumes) > 0 {
+			outlineTotal = len(domain.FlattenOutline(volumes))
+		} else if entries, oerr := t.store.Outline.LoadOutline(); oerr == nil {
+			outlineTotal = len(entries)
+		}
+		if err := contract.Validate(outlineTotal); err != nil {
+			return nil, fmt.Errorf("书级契约无效：%v；请修正后重新 save_foundation type=contract: %w", err, errs.ErrToolPrecondition)
+		}
+	}
+	contractStatus := map[string]any{"present": false, "contract_ready": false}
+	if contract != nil {
+		contractStatus = map[string]any{
+			"present":        true,
+			"contract_ready": true,
+			"beats":          len(contract.Beats),
+			"scenes":         len(contract.Scenes),
+			"endings":        len(contract.Endings),
+		}
+	}
 	if err := t.store.Outline.SaveFoundationAudit(audit); err != nil {
 		return nil, fmt.Errorf("save foundation audit: %w: %w", errs.ErrStoreWrite, err)
 	}
@@ -96,6 +126,8 @@ func (t *AuditFoundationTool) Execute(_ context.Context, args json.RawMessage) (
 	result := map[string]any{
 		"foundation_ready": audit.Ready,
 		"issues":           audit.Issues,
+		"contract":         contractStatus,
+		"contract_ready":   contract != nil,
 	}
 	if !audit.Ready {
 		return json.Marshal(result)

@@ -76,6 +76,36 @@ func TestAuditFoundationControlsWritingTransition(t *testing.T) {
 		"summary":     "基础设定一致",
 		"issues":      []any{},
 	})
+	if _, err := tool.Execute(context.Background(), passed); err == nil || !strings.Contains(err.Error(), "contract") {
+		t.Fatalf("新书缺少 contract 时 ready=true 必须被拒，got %v", err)
+	}
+	if p, _ := s.Progress.Load(); p.Phase == domain.PhaseWriting {
+		t.Fatal("缺少 contract 不得进入 writing")
+	}
+
+	// 补齐 contract 并重新读取 fingerprint 后放行。
+	contractArgs, _ := json.Marshal(map[string]any{
+		"type": "contract", "scale": "short",
+		"content": map[string]any{
+			"total_chapters": 1,
+			"beats": []map[string]any{{
+				"id": "b1", "text": "林舟脱险", "owner_chapter": 1, "keywords": []string{"脱险"},
+			}},
+		},
+	})
+	if _, err := NewSaveFoundationTool(s).Execute(context.Background(), contractArgs); err != nil {
+		t.Fatalf("save contract: %v", err)
+	}
+	fingerprint, err = s.FoundationFingerprint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	passed, _ = json.Marshal(map[string]any{
+		"fingerprint": fingerprint,
+		"ready":       true,
+		"summary":     "基础设定一致",
+		"issues":      []any{},
+	})
 	if _, err := tool.Execute(context.Background(), passed); err != nil {
 		t.Fatalf("passed audit: %v", err)
 	}

@@ -1,6 +1,7 @@
 package headless
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -77,10 +78,44 @@ func Run(cfg bootstrap.Config, bundle assets.Bundle, opts Options) error {
 			return fmt.Errorf("headless 模式需要 --prompt，或输出目录 %q 下已有可恢复会话", eng.Dir())
 		}
 		fmt.Fprintf(stderr, "headless 恢复: %s (%s)\n", eng.Dir(), label)
-		return consume(eng, stdout, stderr, false)
+		if err := consume(eng, stdout, stderr, false); err != nil {
+			return err
+		}
+		return verifyIfComplete(eng, stderr)
 	}
 
-	return consume(eng, stdout, stderr, false)
+	if err := consume(eng, stdout, stderr, false); err != nil {
+		return err
+	}
+	return verifyIfComplete(eng, stderr)
+}
+
+// verifyIfComplete 在 headless 运行结束后，若本书已进入 complete，再跑一次书级验收；
+// 有阻塞项时输出报告摘要并返回非零错误，避免“headless 退出码 0 但书不可交付”。
+func verifyIfComplete(eng *host.Host, stderr io.Writer) error {
+	st := store.NewStore(eng.Dir())
+	progress, err := st.Progress.Load()
+	if err != nil || progress == nil || progress.Phase != domain.PhaseComplete {
+		return nil
+	}
+	res, err := eng.Verify(context.Background())
+	if err != nil {
+		return fmt.Errorf("书级验收失败：%w", err)
+	}
+	if res == nil || res.Report == nil {
+		return nil
+	}
+	if blocking := res.Report.BlockingFindings(); len(blocking) > 0 {
+		fmt.Fprintf(stderr, "书级验收未通过：%d 项阻塞，详见 meta/bookcheck.md\n", len(blocking))
+		for i, f := range blocking {
+			if i >= 5 {
+				break
+			}
+			fmt.Fprintf(stderr, "  - [%s/%s] %s\n", f.Severity, f.Rule, f.Message)
+		}
+		return fmt.Errorf("bookcheck blocked: %d findings", len(blocking))
+	}
+	return nil
 }
 
 func consume(eng *host.Host, stdout, stderr io.Writer, roundHasContent bool) error {

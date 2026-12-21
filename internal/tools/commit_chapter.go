@@ -13,6 +13,7 @@ import (
 
 	"github.com/voocel/agentcore/schema"
 	"github.com/voocel/ainovel-cli/internal/aiflavor"
+	"github.com/voocel/ainovel-cli/internal/bookcheck"
 	"github.com/voocel/ainovel-cli/internal/chapterfacts"
 	"github.com/voocel/ainovel-cli/internal/domain"
 	"github.com/voocel/ainovel-cli/internal/errs"
@@ -52,6 +53,8 @@ type commitOutput struct {
 	// AIFlavor 是本章确定性 AI 味报告，供 writer 自检与 TUI 展示；
 	// 基线不足时 Overall 为 -1（报告仍含原始指标）。
 	AIFlavor *aiflavor.Report `json:"ai_flavor,omitempty"`
+	// BookCheck 是本章增量书级检查摘要（文本卫生/重复/契约声明）。
+	BookCheck *bookcheck.Summary `json:"book_check,omitempty"`
 }
 
 // commitArgs 是提交 Saga 的规范化结构化载荷。首次执行把它与正文快照一起写入
@@ -216,6 +219,7 @@ func (t *CommitChapterTool) Execute(_ context.Context, args json.RawMessage) (js
 	// 1. 冻结章节正文。首次提交从草稿读取并随 PendingCommit 一起落盘；恢复时
 	// 只使用该快照，避免新 Worker 在重试前覆盖 draft 后形成“旧事实 + 新正文”。
 	var content string
+	var bookSummary *bookcheck.Summary
 	if existingPending != nil {
 		content = existingPending.DraftContent
 		if content == "" {
@@ -227,6 +231,10 @@ func (t *CommitChapterTool) Execute(_ context.Context, args json.RawMessage) (js
 		content, _, loadErr = t.store.Drafts.LoadChapterContent(a.Chapter)
 		if loadErr != nil {
 			return nil, fmt.Errorf("load chapter content: %w: %w", errs.ErrStoreRead, loadErr)
+		}
+		bookSummary, loadErr = t.commitBookCheck(a, content)
+		if loadErr != nil {
+			return nil, loadErr
 		}
 	}
 	if content == "" {
@@ -387,6 +395,13 @@ func (t *CommitChapterTool) Execute(_ context.Context, args json.RawMessage) (js
 	if bookComplete {
 		result.BookComplete = true
 	}
+	if bookSummary != nil && !bookComplete {
+		if latest, loadErr := t.store.Progress.Load(); loadErr == nil && latest != nil && latest.Flow != domain.FlowRewriting {
+			if queueErr := enqueueDeferredBookFindings(t.store, bookSummary, latest); queueErr != nil {
+				return nil, queueErr
+			}
+		}
+	}
 	latestProgress, err := t.store.Progress.Load()
 	if err != nil {
 		return nil, fmt.Errorf("load progress after completion: %w: %w", errs.ErrStoreRead, err)
@@ -408,7 +423,7 @@ func (t *CommitChapterTool) Execute(_ context.Context, args json.RawMessage) (js
 	// 恢复时直接返回同一输出。
 	violations := t.checkRules(content)
 	flavor := t.buildAIFlavor(a.Chapter, content, progress)
-	output, err := json.Marshal(commitOutput{CommitResult: result, RuleViolations: violations, AIFlavor: flavor})
+	output, err := json.Marshal(commitOutput{CommitResult: result, RuleViolations: violations, AIFlavor: flavor, BookCheck: bookSummary})
 	if err != nil {
 		return nil, fmt.Errorf("marshal commit output: %w", err)
 	}
@@ -587,7 +602,18 @@ func (t *CommitChapterTool) executeRewriteCommit(a commitArgs, progress *domain.
 		}
 	}
 
+	var rewriteBookSummary *bookcheck.Summary
 	if pending.Stage == domain.CommitStageStarted {
+		if !recovering {
+			summary, gateErr := t.commitBookCheck(a, content)
+			if gateErr != nil {
+				if clearErr := t.store.Signals.ClearPendingCommit(); clearErr != nil {
+					return nil, fmt.Errorf("返工提交未通过书级检查（%v），且清理冻结提交失败: %w: %w", gateErr, errs.ErrStoreWrite, clearErr)
+				}
+				return nil, gateErr
+			}
+			rewriteBookSummary = summary
+		}
 		// 2b. 打磨的字数护栏：去 AI 味是改写，不是缩编或扩写。超出 ±10% 直接拒绝，
 		// 防止 polisher 把一章"打磨"成摘要或灌水成两章。只在真正写入前判定；
 		// 恢复重放时 pending.DraftContent 与已落盘终稿一致，不会误伤。
@@ -719,16 +745,39 @@ func (t *CommitChapterTool) executeRewriteCommit(a commitArgs, progress *domain.
 			return nil, fmt.Errorf("rewrite: evaluate completion: %w: %w", errs.ErrStoreRead, err)
 		}
 		if reComplete {
-			if err := t.store.Progress.MarkComplete(); err != nil {
-				return nil, fmt.Errorf("rewrite: mark complete: %w: %w", errs.ErrStoreWrite, err)
+			completed, err := t.completeWithBookCheck(latest)
+			if err != nil {
+				return nil, fmt.Errorf("rewrite: complete with bookcheck: %w", err)
 			}
-			bookComplete = true
+			bookComplete = completed
 			p, err := t.store.Progress.Load()
 			if err != nil {
 				return nil, fmt.Errorf("rewrite: reload completed progress: %w: %w", errs.ErrStoreRead, err)
 			}
 			if p != nil {
 				flow = string(p.Flow)
+				remaining = append(remaining[:0], p.PendingRewrites...)
+				nextChapter = p.NextChapter()
+			}
+			drained = len(remaining) == 0
+		}
+	}
+
+	// 返工后仍有延后的结构性问题：重新入队并刷新返回的队列/flow 事实。
+	if rewriteBookSummary != nil && !bookComplete {
+		cur, curErr := t.store.Progress.Load()
+		if curErr != nil {
+			return nil, fmt.Errorf("rewrite: reload progress for bookcheck queue: %w: %w", errs.ErrStoreRead, curErr)
+		}
+		if cur != nil && cur.Flow != domain.FlowRewriting {
+			if err := enqueueDeferredBookFindings(t.store, rewriteBookSummary, cur); err != nil {
+				return nil, err
+			}
+			if p, pErr := t.store.Progress.Load(); pErr == nil && p != nil {
+				flow = string(p.Flow)
+				remaining = append(remaining[:0], p.PendingRewrites...)
+				nextChapter = p.NextChapter()
+				drained = len(remaining) == 0
 			}
 		}
 	}
@@ -736,11 +785,16 @@ func (t *CommitChapterTool) executeRewriteCommit(a commitArgs, progress *domain.
 	// 同主路径：rewrite/polish 也返回基于当前正文的机械检查与 AI 味结果。
 	violations := t.checkRules(content)
 	flavor := t.buildAIFlavor(chapter, content, latest)
+	if !hasDeferredBlocking(rewriteBookSummary) {
+		if err := t.store.RepairBriefs.Clear(chapter); err != nil {
+			slog.Warn("清理章节 RepairBrief 失败", "module", "tools", "chapter", chapter, "err", err)
+		}
+	}
 	output, err := json.Marshal(map[string]any{
 		"chapter": chapter, "rewritten": true, "mode": mode, "word_count": wordCount,
 		"remaining_queue": remaining, "queue_drained": drained, "next_chapter": nextChapter,
 		"flow": flow, "book_complete": bookComplete, "rule_violations": violations,
-		"ai_flavor": flavor,
+		"ai_flavor": flavor, "book_check": rewriteBookSummary,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("rewrite: marshal output: %w", err)
@@ -896,18 +950,12 @@ func (t *CommitChapterTool) applyCompletion(result *domain.CommitResult, progres
 			return false, fmt.Errorf("evaluate layered completion: %w: %w", errs.ErrStoreRead, err)
 		}
 		if complete {
-			if err := t.store.Progress.MarkComplete(); err != nil {
-				return false, fmt.Errorf("mark book complete: %w: %w", errs.ErrStoreWrite, err)
-			}
-			return true, nil
+			return t.completeWithBookCheck(progress)
 		}
 		return false, nil
 	}
 	if progress.TotalChapters > 0 && result.NextChapter > progress.TotalChapters {
-		if err := t.store.Progress.MarkComplete(); err != nil {
-			return false, fmt.Errorf("mark book complete: %w: %w", errs.ErrStoreWrite, err)
-		}
-		return true, nil
+		return t.completeWithBookCheck(progress)
 	}
 	return false, nil
 }
@@ -1020,10 +1068,11 @@ func ReconcileLayeredCompletion(st *store.Store) (bool, error) {
 	if err != nil || !complete {
 		return complete, err
 	}
-	if err := st.Progress.MarkComplete(); err != nil {
-		return false, fmt.Errorf("mark complete: %w", err)
+	completed, err := completeWithBookCheck(st, progress)
+	if err != nil {
+		return false, fmt.Errorf("complete with bookcheck: %w", err)
 	}
-	return true, nil
+	return completed, nil
 }
 
 // layeredBookComplete 用客观事实判断分层长篇是否真正写完，对照 architect-long.md 完结判定

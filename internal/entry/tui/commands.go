@@ -385,10 +385,25 @@ func commandRegistryInstance() commandRegistry {
 			},
 		},
 		{
+			Name:        "verify",
+			Group:       "writing",
+			Usage:       "/verify",
+			Description: "运行书级验收（重复/引号/旧名/契约覆盖/手改漂移）",
+			AutoExecute: true,
+			NeedsIdle:   true,
+			Run: func(m Model, _ []string) (tea.Model, tea.Cmd) {
+				m.applyEvent(host.Event{
+					Time: time.Now(), Category: "SYSTEM", Summary: "正在运行书级验收...", Level: "info",
+				})
+				m.refreshEventViewport()
+				return m, startVerify(m.runtime)
+			},
+		},
+		{
 			Name:        "export",
 			Group:       "writing",
-			Usage:       "/export [path] [from=N] [to=M] [--overwrite]",
-			Description: "导出已完成章节为 TXT/EPUB",
+			Usage:       "/export [path] [from=N] [to=M] [--overwrite] [--force]",
+			Description: "导出已完成章节为 TXT/EPUB（默认先过 BookCheck 门禁）",
 			AutoExecute: true,
 			Run: func(m Model, args []string) (tea.Model, tea.Cmd) {
 				cmd, err := startExport(m.runtime, args)

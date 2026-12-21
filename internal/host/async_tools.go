@@ -354,5 +354,8 @@ func (h *Host) continueAfterImport(opts imp.Options) bool {
 // 因此**不要求 Engine 停机**——写作中途也可以随时导出"现阶段成品"。
 // 只读到 Progress.CompletedChapters + 章节终稿 + 大纲 + premise 的一致快照。
 func (h *Host) Export(ctx context.Context, opts exp.Options) (*exp.Result, error) {
+	if err := h.verifyForExport(ctx, opts.Force); err != nil {
+		return nil, err
+	}
 	return exp.Run(ctx, exp.Deps{Store: h.store}, opts)
 }

@@ -228,7 +228,7 @@ func scriptedWriterModel() *scriptedChatModel {
 				"characters": []string{"主角"}, "key_events": []string{"推进"},
 				"timeline_events": []any{}, "foreshadow_updates": []any{},
 				"relationship_changes": []any{}, "state_changes": []any{}, "cast_intros": []any{},
-				"hook_type": "crisis", "dominant_strand": "quest", "feedback": nil,
+				"hook_type": "crisis", "dominant_strand": "quest", "scene_ids": nil, "beat_ids": nil, "feedback": nil,
 			})
 		}
 	}}

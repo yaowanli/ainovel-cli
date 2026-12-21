@@ -568,6 +568,22 @@ func (m Model) handleRuntimeMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		}
 		// 继续监听同一条已适配的通道；重新适配会另起 goroutine 并立刻读到 EOF。
 		return m, listenPanelEvent(msg.reqID, msg.ch), true
+	case verifyDoneMsg:
+		if msg.err != nil {
+			m.applyEvent(host.Event{
+				Time: time.Now(), Category: "ERROR", Summary: "书级验收失败：" + msg.err.Error(), Level: "error",
+			})
+		} else {
+			level := "success"
+			if msg.result != nil && msg.result.Report != nil && len(msg.result.Report.BlockingFindings()) > 0 {
+				level = "error"
+			}
+			m.applyEvent(host.Event{
+				Time: time.Now(), Category: "SYSTEM", Summary: formatVerifySummary(msg.result), Level: level,
+			})
+		}
+		m.refreshEventViewport()
+		return m, nil, true
 	case exportDoneMsg:
 		if msg.err != nil {
 			m.applyEvent(host.Event{

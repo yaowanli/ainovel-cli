@@ -37,6 +37,9 @@ func setupVolumeSummaryStore(t *testing.T) *store.Store {
 	if err := s.Progress.SetLayered(true); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.Drafts.SaveFinalChapter(1, "终章\n\n灯火熄灭，长夜终于过去。"); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Progress.MarkChapterComplete(1, 100, "", ""); err != nil {
 		t.Fatal(err)
 	}

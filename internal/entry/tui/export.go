@@ -44,6 +44,10 @@ func parseExportArgs(args []string) (exp.Options, error) {
 			opts.Overwrite = true
 			continue
 		}
+		if a == "--force" {
+			opts.Force = true
+			continue
+		}
 		if k, v, ok := strings.Cut(a, "="); ok {
 			switch strings.ToLower(k) {
 			case "from":
@@ -81,6 +85,7 @@ func formatExportSuccess(res *exp.Result) string {
 	if n := len(res.Skipped); n > 0 {
 		fmt.Fprintf(&b, "（跳过 %d 章未完成：%s）", n, briefIntList(res.Skipped, 5))
 	}
+	b.WriteString("；BookCheck 报告 meta/bookcheck.md")
 	return b.String()
 }
 

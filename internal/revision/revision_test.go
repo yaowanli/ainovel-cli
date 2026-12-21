@@ -498,7 +498,7 @@ func TestServiceAcceptsRevisionAndRefreshesFacts(t *testing.T) {
     "timeline_events":[{"time":"当夜","event":"林墨离开城市","characters":["林墨"]}],
     "foreshadow_updates":[],"relationship_changes":[],
     "state_changes":[{"entity":"林墨","field":"location","old_value":"城中","new_value":"城外","reason":"主动离开"}],
-    "cast_intros":[],"hook_type":null,"dominant_strand":null
+    "cast_intros":[],"hook_type":null,"dominant_strand":null,"scene_ids":null,"beat_ids":null
   },
   "style_delta":{"prose":["动作表达直接，不补充解释"],"dialogue":[],"taboos":[]},
   "outline_impact":{"deviation":"主角已提前离城","suggestion":"后续从城外承接"},
