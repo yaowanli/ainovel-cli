@@ -394,6 +394,13 @@ func TestEngine_WritesBookToCompletion(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("outline: %v", err)
 	}
+	// 本用例验证两章从 writing 写到 complete 的续写链路；终审闸另有专测，
+	// 这里预置末章终审 accept，避免脚本化 Worker 再额外扮演 editor。
+	if err := st.World.SaveReview(domain.ReviewEntry{
+		Chapter: 2, Scope: "global", Verdict: "accept", Summary: "终审通过",
+	}); err != nil {
+		t.Fatalf("seed final review: %v", err)
+	}
 
 	writer := subagent.Config{
 		Name: "writer", Description: "test writer",

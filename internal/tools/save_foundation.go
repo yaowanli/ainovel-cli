@@ -343,6 +343,12 @@ func (t *SaveFoundationTool) Execute(_ context.Context, args json.RawMessage) (j
 					parts = append(parts, fmt.Sprintf("[%s/%s] %s", f.Severity, f.Rule, f.Message))
 				}
 			}
+			if len(parts) == 0 {
+				if missing, checkErr := nonLayeredFinalReviewMissing(t.store, progress); checkErr == nil && missing {
+					return nil, fmt.Errorf("完结终审未完成：非分层书完结前需由 Editor 对末章完成 scope=global 且 verdict=accept 的全书终审（请先完成全书终审再调用 complete_book）: %w",
+						errs.ErrToolPrecondition)
+				}
+			}
 			return nil, fmt.Errorf("完结门禁未通过（报告已写入 meta/bookcheck.json，修复队列已生成）：%s: %w",
 				strings.Join(parts, "；"), errs.ErrToolPrecondition)
 		}

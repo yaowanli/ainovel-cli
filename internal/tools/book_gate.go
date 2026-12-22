@@ -92,6 +92,17 @@ func completeWithBookCheck(st *store.Store, progress *domain.Progress) (bool, er
 		}
 		return false, nil
 	}
+	// 完结终审闸：非分层书（短/中篇）在写完末章后必须有一次针对末章、
+	// verdict=accept 的全局审阅，避免"周期审阅只覆盖到 5/10/… 章，末章与全书结构
+	// 从未被 Editor 看过"就自动完结。缺少终审时这里不报错、只返回未完结，
+	// Router 会据 store 事实派发 Editor 做全书终审；accept 后由 save_review 收尾。
+	missingFinal, err := nonLayeredFinalReviewMissing(st, progress)
+	if err != nil {
+		return false, fmt.Errorf("检查完结终审: %w: %w", errs.ErrStoreRead, err)
+	}
+	if missingFinal {
+		return false, nil
+	}
 	if err := st.Progress.MarkComplete(); err != nil {
 		return false, fmt.Errorf("mark book complete: %w: %w", errs.ErrStoreWrite, err)
 	}
@@ -101,6 +112,29 @@ func completeWithBookCheck(st *store.Store, progress *domain.Progress) (bool, er
 		slog.Warn("清理完结后 RepairBrief 失败", "module", "tools", "err", err)
 	}
 	return true, nil
+}
+
+// nonLayeredFinalReviewMissing 判断非分层书是否缺少完结终审。
+//   - 分层书由收官卷末弧评审/卷摘要等收尾三连把关，不走该闸；
+//   - ReopenedFromComplete 是用户显式发起并指定章节的重开返工，保留既有
+//     "返工队列排空即重新完结"约定，不强制追加一次终审；
+//   - 未写满约定章数或仍有待返工章节时不触发（终审在全部写完之后才要求）。
+func nonLayeredFinalReviewMissing(st *store.Store, progress *domain.Progress) (bool, error) {
+	if progress == nil || progress.Layered || progress.ReopenedFromComplete {
+		return false, nil
+	}
+	if progress.TotalChapters <= 0 || len(progress.CompletedChapters) < progress.TotalChapters {
+		return false, nil
+	}
+	last := progress.LatestCompleted()
+	if last <= 0 {
+		return false, nil
+	}
+	accepted, err := st.World.HasAcceptedGlobalReview(last)
+	if err != nil {
+		return false, err
+	}
+	return !accepted, nil
 }
 
 // duplicateFindingRules 是跨章重复类 finding。一对重复章只指定一个 owner 去改：

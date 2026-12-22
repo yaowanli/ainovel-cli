@@ -121,6 +121,24 @@ func LoadState(store *storepkg.Store) (State, error) {
 				break
 			}
 		}
+		// 完结终审闸：全部章节写完、没有待返工队列、也没有被 reopen 的显式返工豁免时，
+		// 必须存在针对末章的 verdict=accept 全局审阅。否则即使 BookCheck 通过也不能完结；
+		// 周期审阅只覆盖到 5/10/… 章，末章和全书结构不会因此自动被审到。
+		allCompleted := progress.TotalChapters > 0 && len(progress.CompletedChapters) >= progress.TotalChapters
+		if s.AggregateRefresh == nil && allCompleted && len(progress.PendingRewrites) == 0 &&
+			!progress.ReopenedFromComplete {
+			accepted, err := store.World.HasAcceptedGlobalReview(s.LastCompleted)
+			if err != nil {
+				return s, fmt.Errorf("load final global review: %w", err)
+			}
+			if !accepted {
+				s.AggregateRefresh = &AggregateRefresh{
+					Kind:       AggregateGlobalReview,
+					EndChapter: s.LastCompleted,
+					Final:      true,
+				}
+			}
+		}
 		if due, _ := domain.ShouldReview(len(progress.CompletedChapters)); due {
 			s.HasGlobalReview, err = store.World.HasGlobalReview(s.LastCompleted)
 			if err != nil {

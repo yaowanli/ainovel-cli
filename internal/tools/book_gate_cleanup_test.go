@@ -22,6 +22,7 @@ func TestCompletionClearsStaleBriefsAndClampsCurrentChapter(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	seedAcceptedFinalReview(t, s, 2)
 	if err := s.Drafts.SaveDraft(2, "第二章\n\n傍晚的码头人来人往，他把旧信交到掌柜手里。"); err != nil {
 		t.Fatal(err)
 	}

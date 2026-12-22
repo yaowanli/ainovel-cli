@@ -401,6 +401,26 @@ func (s *WorldStore) HasGlobalReview(chapter int) (bool, error) {
 	return r != nil && r.Scope == "global", nil
 }
 
+// HasAcceptedGlobalReview 检查指定章节是否存在 verdict=accept 的全局审阅。
+// 非分层书的完结终审闸只认已通过的终审；rewrite/polish 的审阅会入队返工，
+// 返工排空时由 commit 路径作废旧的终审工件，确保下一轮重新审阅。
+func (s *WorldStore) HasAcceptedGlobalReview(chapter int) (bool, error) {
+	r, err := s.LoadGlobalReview(chapter)
+	if err != nil {
+		return false, err
+	}
+	return r != nil && r.Scope == "global" && r.Verdict == "accept", nil
+}
+
+// RemoveGlobalReview 删除指定截止章节的全局审阅工件。正文返工后旧终审已失实，
+// 必须显式作废，不能继续充当完结门禁的通过凭证。
+func (s *WorldStore) RemoveGlobalReview(chapter int) error {
+	if chapter <= 0 {
+		return nil
+	}
+	return s.io.RemoveFile(fmt.Sprintf("reviews/%02d-global.json", chapter))
+}
+
 // LoadGlobalReview 读取指定截止章节的全局审阅。
 func (s *WorldStore) LoadGlobalReview(chapter int) (*domain.ReviewEntry, error) {
 	var r domain.ReviewEntry

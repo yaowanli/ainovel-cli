@@ -253,6 +253,78 @@ func TestRoute_NeedsNewVolume(t *testing.T) {
 	}
 }
 
+// TestLoadStateRequiresFinalGlobalReviewForCompletedNonLayeredBook 验证非分层书
+// 写满全部章节后，若末章缺少 verdict=accept 的全局审阅，LoadState 必须产出
+// Final 全局审阅刷新信号，Router 先派 Editor 通读全书终审而不是直接收尾。
+func TestLoadStateRequiresFinalGlobalReviewForCompletedNonLayeredBook(t *testing.T) {
+	st := storepkg.NewStore(t.TempDir())
+	if err := st.Init(); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	progress := &domain.Progress{
+		Phase: domain.PhaseWriting, Flow: domain.FlowWriting,
+		TotalChapters: 2, CompletedChapters: []int{1, 2}, CurrentChapter: 2,
+	}
+	if err := st.Progress.Save(progress); err != nil {
+		t.Fatalf("Save progress: %v", err)
+	}
+	state, err := LoadState(st)
+	if err != nil {
+		t.Fatalf("LoadState: %v", err)
+	}
+	if state.AggregateRefresh == nil || state.AggregateRefresh.Kind != AggregateGlobalReview ||
+		state.AggregateRefresh.EndChapter != 2 || !state.AggregateRefresh.Final {
+		t.Fatalf("expected final global review refresh, got %+v", state.AggregateRefresh)
+	}
+	inst := Route(state)
+	if inst == nil || inst.Agent != "editor" {
+		t.Fatalf("expected editor final review, got %+v", inst)
+	}
+	if !strings.Contains(inst.Task, "全书终审") || !strings.Contains(inst.Task, "scope=global、chapter=2") {
+		t.Fatalf("final review task must carry endpoint and scope: %q", inst.Task)
+	}
+	if inst.Reason != "全书终审未完成" {
+		t.Fatalf("reason = %q, want 全书终审未完成", inst.Reason)
+	}
+
+	if err := st.World.SaveReview(domain.ReviewEntry{
+		Chapter: 2, Scope: "global", Verdict: "accept", Summary: "终审通过",
+	}); err != nil {
+		t.Fatalf("SaveReview: %v", err)
+	}
+	state, err = LoadState(st)
+	if err != nil {
+		t.Fatalf("LoadState after accept: %v", err)
+	}
+	if state.AggregateRefresh != nil {
+		t.Fatalf("accepted final review must clear final refresh, got %+v", state.AggregateRefresh)
+	}
+}
+
+// TestLoadStateSkipsFinalReviewGateForReopenedBook 验证 reopen 显式返工沿用
+// "队列排空即重新完结"约定：ReopenedFromComplete 的书不额外强制终审。
+func TestLoadStateSkipsFinalReviewGateForReopenedBook(t *testing.T) {
+	st := storepkg.NewStore(t.TempDir())
+	if err := st.Init(); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	progress := &domain.Progress{
+		Phase: domain.PhaseWriting, Flow: domain.FlowWriting,
+		TotalChapters: 2, CompletedChapters: []int{1, 2}, CurrentChapter: 2,
+		ReopenedFromComplete: true,
+	}
+	if err := st.Progress.Save(progress); err != nil {
+		t.Fatalf("Save progress: %v", err)
+	}
+	state, err := LoadState(st)
+	if err != nil {
+		t.Fatalf("LoadState: %v", err)
+	}
+	if state.AggregateRefresh != nil {
+		t.Fatalf("reopened book must not require final review refresh, got %+v", state.AggregateRefresh)
+	}
+}
+
 func TestRoute_NormalContinue(t *testing.T) {
 	p := writingProgress([]int{1, 2, 3}, domain.FlowWriting)
 	p.TotalChapters = 20

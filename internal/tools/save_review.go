@@ -158,7 +158,36 @@ func (t *SaveReviewTool) finishReview(
 		return nil, fmt.Errorf("checkpoint review: %w: %w", errs.ErrStoreWrite, err)
 	}
 
-	// 使用原子更新返回的 Progress 快照作为事实，避免二次读取产生新的失败窗口。
+	// 完结终审通过后的收尾：非分层书全部章节已写完，且本次是针对末章的
+	// verdict=accept 全局审阅，在这里触发统一完结门禁（BookCheck + 终审闸 + MarkComplete）。
+	// 若 BookCheck 发现阻塞项，completeWithBookCheck 会入队返工并返回 false，
+	// 后续返工排空时旧终审会被作废，重新进入终审流程。
+	bookComplete := false
+	if r.Scope == "global" && r.Verdict == "accept" {
+		latest, err := t.store.Progress.Load()
+		if err != nil {
+			return nil, fmt.Errorf("load progress after final review: %w: %w", errs.ErrStoreRead, err)
+		}
+		if latest != nil && latest.Phase != domain.PhaseComplete &&
+			!latest.Layered && !latest.ReopenedFromComplete &&
+			latest.TotalChapters > 0 && len(latest.CompletedChapters) >= latest.TotalChapters &&
+			latest.LatestCompleted() == r.Chapter {
+			completed, completeErr := completeWithBookCheck(t.store, latest)
+			if completeErr != nil {
+				return nil, fmt.Errorf("complete after final review: %w", completeErr)
+			}
+			bookComplete = completed
+		}
+	}
+
+	// 完成/入队都可能改写 Flow 与队列，重新读取最新快照作为输出事实。
+	latest, err := t.store.Progress.Load()
+	if err != nil {
+		return nil, fmt.Errorf("reload progress after review: %w: %w", errs.ErrStoreRead, err)
+	}
+	if latest != nil {
+		progress = latest
+	}
 	nextFlow := string(domain.FlowWriting)
 	nextChapter := 0
 	if progress != nil {
@@ -175,6 +204,7 @@ func (t *SaveReviewTool) finishReview(
 		"issues":            len(r.Issues),
 		"next_flow":         nextFlow,
 		"next_chapter":      nextChapter,
+		"book_complete":     bookComplete,
 	})
 }
 

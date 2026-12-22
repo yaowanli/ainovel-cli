@@ -732,6 +732,17 @@ func (t *CommitChapterTool) executeRewriteCommit(a commitArgs, progress *domain.
 	//   - 非分层：写满 TotalChapters 即完结（返工不增减章数，原本就满）。
 	bookComplete := false
 	if drained && latest != nil {
+		// 非分层书的所有章节都已完成时，任何一次返工都会让旧的末章全局终审失实
+		// （终审覆盖 1..末章）。作废旧工件，让 Router 在返工排空后重新派发终审；
+		// reopen 的显式返工沿用原约定，不在此列。
+		if !latest.Layered && !latest.ReopenedFromComplete && latest.TotalChapters > 0 &&
+			len(latest.CompletedChapters) >= latest.TotalChapters {
+			if last := latest.LatestCompleted(); last > 0 {
+				if err := t.store.World.RemoveGlobalReview(last); err != nil {
+					return nil, fmt.Errorf("rewrite: invalidate final global review: %w: %w", errs.ErrStoreWrite, err)
+				}
+			}
+		}
 		reComplete := false
 		switch {
 		case latest.Layered && latest.ReopenedFromComplete:

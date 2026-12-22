@@ -633,6 +633,9 @@ func completeBookSetup(t *testing.T) *store.Store {
 		t.Fatalf("InitProgress: %v", err)
 	}
 	_ = s.Progress.UpdatePhase(domain.PhaseWriting)
+	// 非分层书的 complete_book 需要末章终审 accept；这些用例聚焦其它完本前置校验，
+	// 预置一份终审通过工件，避免终审闸抢走断言焦点。
+	seedAcceptedFinalReview(t, s, 2)
 	return s
 }
 

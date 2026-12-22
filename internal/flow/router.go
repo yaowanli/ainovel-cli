@@ -50,6 +50,10 @@ type AggregateRefresh struct {
 	Arc          int
 	StartChapter int
 	EndChapter   int
+	// Final 仅用于非分层书的完结终审：全部章节已写完，但最后一章还没有
+	// verdict=accept 的全局审阅。与周期全局审阅共用 GlobalReview 调度，
+	// 但任务文案明确要求通读全书并做结构型 AI 味判断。
+	Final bool
 }
 
 // State 是 Route 的输入：所有事实必须在此显式声明，禁止 Route 内部读 Store。
@@ -226,6 +230,18 @@ func Route(s State) *Instruction {
 				Reason: "卷摘要缺失",
 			}
 		case AggregateGlobalReview:
+			if refresh.Final {
+				return &Instruction{
+					Agent: "editor",
+					Task: fmt.Sprintf(
+						"全书终审（全局审阅）：第 1-%d 章已全部写完，调用 novel_context(chapter=%d) 并通读全书原文（短篇/中篇读完全部章节），save_review 使用 scope=global、chapter=%d。"+
+							"除连续性外，必须检查跨章结构型 AI 味（人物功能化、账本式吵架、关卡式升级、伏笔/道具过度精确闭环、金句点题与结局关键词硬落地），"+
+							"不要把逐条归位自动当优点；没有必须修改的问题才给 accept，有则按 rewrite/polish 标准如实标记 requires_change。",
+						refresh.EndChapter, refresh.EndChapter, refresh.EndChapter,
+					),
+					Reason: "全书终审未完成",
+				}
+			}
 			return &Instruction{
 				Agent:  "editor",
 				Task:   fmt.Sprintf("审阅前 %d 章：调用 novel_context(chapter=%d)，save_review 使用 scope=global、chapter=%d", refresh.EndChapter, refresh.EndChapter, refresh.EndChapter),
