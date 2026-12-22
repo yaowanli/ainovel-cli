@@ -102,6 +102,16 @@
     position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
     background: var(--err); color: #fff; padding: 8px 14px; border-radius: 6px; display: none; z-index: 9;
   }
+  .tabs { display: flex; gap: 4px; }
+  .tabs button { padding: 3px 8px; font-size: 12px; }
+  .tabs button.sel { border-color: var(--accent); color: var(--accent); }
+  .sec { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 8px; }
+  .sec h2 { font-size: 12px; margin: 0 0 6px; color: var(--accent); }
+  .sec .row { margin-bottom: 5px; flex-wrap: wrap; }
+  .sec input, .sec select, .sec textarea { padding: 4px 6px; font-size: 12px; }
+  .sec button { font-size: 12px; padding: 3px 7px; }
+  #tool-result { white-space: pre-wrap; word-break: break-word; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: 12px/1.5 ui-monospace, Menlo, monospace; min-height: 60px; }
+  #chapter-select { width: auto; flex: 1; }
 </style>
 </head>
 <body>
@@ -110,12 +120,14 @@
   <div class="col">
     <header>
       <h1>ainovel</h1><span class="grow"></span>
+      <input id="token" placeholder="token(可选)" style="width:88px;padding:3px 5px;font-size:11px">
       <span class="tag" id="conn">连接中</span>
     </header>
     <div class="body" id="list"></div>
     <div class="foot" style="flex-direction:column;align-items:stretch;gap:6px">
       <input id="np-id" placeholder="项目 id（留空自动生成）">
       <textarea id="np-prompt" rows="3" placeholder="一句话需求，例如：写一本东方玄幻长篇，主角从边陲小城起步"></textarea>
+      <input type="file" id="np-file" accept=".md,.txt" title="从大纲/设定文件填充需求">
       <div class="row">
         <button class="pri" id="np-go">新建并开写</button>
         <button id="np-scan">刷新</button>
@@ -155,13 +167,166 @@
     </div>
   </div>
 
-  <!-- 右：模型流式输出 / 章节正文 -->
+  <!-- 右：输出 / 章节 / 工具 / 模型 -->
   <div class="col">
     <header>
-      <h1>输出</h1><span class="grow"></span>
+      <div class="tabs">
+        <button class="tabbtn sel" data-tab="out">输出</button>
+        <button class="tabbtn" data-tab="chapters">章节</button>
+        <button class="tabbtn" data-tab="tools">工具</button>
+        <button class="tabbtn" data-tab="models">模型</button>
+      </div>
+      <span class="grow"></span>
       <span class="hint" id="ctx"></span>
     </header>
-    <div class="body" id="out"></div>
+    <div class="body" id="pane-out"><div id="out"></div></div>
+    <div class="body" id="pane-chapters" style="display:none">
+      <div class="row" style="margin-bottom:8px">
+        <select id="chapter-select"></select>
+        <button id="ch-load">读取</button>
+        <button id="ch-refresh">刷新目录</button>
+      </div>
+      <pre class="ch" id="chapter-view" style="margin:0"></pre>
+    </div>
+    <div class="body" id="pane-tools" style="display:none">
+      <div class="sec">
+        <h2>验收 / 同步 / 导出</h2>
+        <div class="row">
+          <button id="t-verify">验收</button>
+          <button id="t-sync-check">检查手改</button>
+          <button id="t-sync">接纳手改</button>
+        </div>
+        <div class="row">
+          <select id="t-export-format"><option value="txt">txt</option><option value="epub">epub</option></select>
+          <input id="t-export-from" placeholder="from" style="width:55px">
+          <input id="t-export-to" placeholder="to" style="width:55px">
+          <input id="t-export-path" placeholder="相对路径(可选)">
+        </div>
+        <div class="row">
+          <label><input type="checkbox" id="t-export-overwrite" style="width:auto"> 覆盖</label>
+          <label><input type="checkbox" id="t-export-force" style="width:auto"> 强制跳过门禁</label>
+          <button id="t-export">导出</button>
+        </div>
+      </div>
+      <div class="sec">
+        <h2>返工 / 去 AI 味 / 重开</h2>
+        <div class="row">
+          <input id="t-rw-start" placeholder="起" style="width:60px">
+          <input id="t-rw-end" placeholder="止" style="width:60px">
+          <button id="t-rework-plan">返工预览</button>
+          <button id="t-rework-start">开始返工</button>
+          <button id="t-rework-status">状态</button>
+          <button id="t-rework-stop">停止</button>
+        </div>
+        <div class="row">
+          <input id="t-deai-start" placeholder="起" style="width:60px">
+          <input id="t-deai-end" placeholder="止" style="width:60px">
+          <label><input type="checkbox" id="t-deai-all" style="width:auto"> 全部</label>
+          <button id="t-deai-plan">AI 味扫描</button>
+          <button id="t-deai-start-btn">开始打磨</button>
+          <button id="t-deai-report">前后对比</button>
+        </div>
+        <div class="row">
+          <input id="t-reopen-dir" placeholder="重开续写方向(可选)">
+          <button id="t-reopen">重开完结书</button>
+        </div>
+      </div>
+      <div class="sec">
+        <h2>规则 / 诊断</h2>
+        <div class="row">
+          <button id="t-rules-list">规则列表</button>
+          <button id="t-rules-sweep">全稿扫描</button>
+          <button id="t-rules-proposals">待裁决候选</button>
+          <button id="t-diag">健康诊断</button>
+        </div>
+        <div class="row">
+          <input id="t-era" placeholder="朝代，如 东汉末年">
+          <input id="t-word" placeholder="采纳/否决词">
+          <button id="t-rules-era">静态候选</button>
+          <button id="t-rules-propose">模型生成</button>
+          <button id="t-rules-adopt">采纳</button>
+          <button id="t-rules-reject">否决</button>
+        </div>
+      </div>
+      <div class="sec">
+        <h2>导入 / 仿写 / 风格 / 版本分支</h2>
+        <div class="row">
+          <input id="t-import-path" placeholder="导入外部小说路径">
+          <label><input type="checkbox" id="t-import-yes" style="width:auto"> 自动确认</label>
+          <label><input type="checkbox" id="t-import-cont" style="width:auto"> 完成后续写</label>
+          <button id="t-import-go">导入</button>
+        </div>
+        <div class="row">
+          <select id="t-sim-mode">
+            <option value="simulate">仿写画像</option>
+            <option value="style">风格 skill</option>
+            <option value="import">导入画像</option>
+          </select>
+          <input id="t-sim-source" placeholder="语料/画像路径(默认 simulate)">
+          <button id="t-sim-go">运行</button>
+        </div>
+        <div class="row">
+          <input id="t-fork-id" placeholder="新版本项目 id(默认 -v2)">
+          <input id="t-fork-outline" placeholder="新 outline（可选）">
+          <button id="t-fork-go">Fork 新版本</button>
+        </div>
+      </div>
+      <div class="sec">
+        <h2>阶段共创</h2>
+        <div class="row">
+          <button id="t-co-pause">进入共创</button>
+          <button id="t-co-cancel">退出共创</button>
+          <button id="t-co-resume">带草稿恢复</button>
+        </div>
+        <div class="row">
+          <textarea id="t-co-text" rows="2" placeholder="和共创助手讨论下一步"></textarea>
+        </div>
+        <div class="row">
+          <button id="t-co-chat">发送</button>
+        </div>
+      </div>
+      <div class="sec">
+        <h2>工具结果</h2>
+        <pre id="tool-result"></pre>
+      </div>
+    </div>
+    <div class="body" id="pane-models" style="display:none">
+      <div class="sec">
+        <h2>角色模型</h2>
+        <div class="row">
+          <select id="m-role"></select>
+          <select id="m-provider"></select>
+          <select id="m-model"></select>
+        </div>
+        <div class="row">
+          <input id="m-thinking" placeholder="thinking: off/low/medium/high/xhigh/max">
+          <button id="m-switch">切换模型</button>
+          <button id="m-thinking-btn">设置推理强度</button>
+          <button id="m-refresh">刷新</button>
+        </div>
+      </div>
+      <div class="sec">
+        <h2>Provider 配置（保存到当前书配置层）</h2>
+        <div class="row">
+          <input id="cfg-provider" placeholder="provider key">
+          <input id="cfg-type" placeholder="type(可选 openai/anthropic)">
+          <input id="cfg-base" placeholder="base_url">
+        </div>
+        <div class="row">
+          <input id="cfg-key" placeholder="api_key(留空保持原值)">
+          <select id="cfg-key-action">
+            <option value="keep">keep</option>
+            <option value="replace">replace</option>
+            <option value="clear">clear</option>
+          </select>
+        </div>
+        <div class="row">
+          <input id="cfg-models" placeholder='models JSON: [{"name":"gpt-4o","context_window":128000}]'>
+          <button id="cfg-save">保存 Provider</button>
+        </div>
+      </div>
+      <pre id="model-result" style="white-space:pre-wrap"></pre>
+    </div>
   </div>
 </div>
 <div class="toast" id="toast"></div>

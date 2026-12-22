@@ -310,6 +310,8 @@ func (r *Registry) Handler(allow map[string]bool, token string) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"chapters": chapters})
 	})
 
+	r.registerFeatureRoutes(mux)
+
 	mux.Handle("GET /", http.StripPrefix("/", webui.Handler()))
 
 	if len(allow) == 0 {
@@ -323,10 +325,19 @@ func (r *Registry) Handler(allow map[string]bool, token string) http.Handler {
 func guard(next http.Handler, token string) http.Handler {
 	want := "Bearer " + token
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if strings.HasPrefix(req.URL.Path, "/api/") && req.Header.Get("Authorization") != want {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="ainovel"`)
-			writeErr(w, http.StatusUnauthorized, fmt.Errorf("缺少或错误的 Authorization: Bearer token"))
-			return
+		if strings.HasPrefix(req.URL.Path, "/api/") {
+			ok := req.Header.Get("Authorization") == want
+			// EventSource 不能设置自定义请求头；仅对 SSE GET 流允许 ?token=，
+			// 普通 API 仍必须走 Authorization 头，避免把 token 暴露在普通 URL 中。
+			if !ok && req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/events") &&
+				req.URL.Query().Get("token") == token {
+				ok = true
+			}
+			if !ok {
+				w.Header().Set("WWW-Authenticate", `Bearer realm="ainovel"`)
+				writeErr(w, http.StatusUnauthorized, fmt.Errorf("缺少或错误的 Authorization: Bearer token"))
+				return
+			}
 		}
 		next.ServeHTTP(w, req)
 	})

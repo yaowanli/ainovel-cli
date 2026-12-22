@@ -87,6 +87,21 @@ go build -o ../bin/ainovel-server ./cmd/ainovel-server
 | GET | `/api/projects/{id}/events` | **SSE**：event / delta / clear / snapshot / error |
 | GET | `/api/projects/{id}/chapters/{n}` | 章节正文 |
 | GET | `/api/projects/{id}/sync-check` | 列出待 `/sync` 接纳的手工改动章节 |
+| GET | `/api/projects/{id}/chapters` | 已完成章节目录（标题/字数） |
+| POST | `/api/projects/{id}/verify` | 运行 BookCheck 验收并落盘报告 |
+| POST | `/api/projects/{id}/sync` | `{check:true}` 检查手改，`{check:false}` 接纳手改 |
+| POST | `/api/projects/{id}/export` | 导出 TXT/EPUB（格式、范围、覆盖、强制） |
+| POST | `/api/projects/{id}/reopen` | 完结后重开并注入续写方向 |
+| POST | `/api/projects/{id}/rework` | 逐章返工：`plan/start/status/stop` |
+| POST | `/api/projects/{id}/deai` | AI 味扫描/入队打磨/前后对比 |
+| POST | `/api/projects/{id}/rules` | 规则查看、全稿扫描、时代候选生成/采纳/否决 |
+| GET | `/api/projects/{id}/diag` | 创作健康度诊断报告 |
+| POST | `/api/projects/{id}/cocreate` | 阶段共创：`pause/chat/resume/cancel` |
+| POST | `/api/projects/{id}/simulate` | 仿写画像 / 风格 skill / 画像导入 |
+| POST | `/api/projects/{id}/import` | 外部小说语义导入 |
+| POST | `/api/projects/{id}/fork` | 整本重写/版本分支 |
+| GET | `/api/projects/{id}/models` | 脱敏模型配置、Provider 与角色模型 |
+| POST | `/api/projects/{id}/configure-model` | 新增/修改 Provider 与模型库 |
 | GET | `/api/events` | **SSE**：全部项目的快照变化（列表页只订阅这一路） |
 
 所有控制类端点在引擎状态不允许时返回 `409` + 上游的原始中文错误文案——
@@ -119,11 +134,10 @@ goroutine**（`Project.pump`）持续消费，再扇出给各 SSE 订阅者；�
   **进程级** `slog` 默认 logger，多项目并发时后开的书会抢走先开的书的日志句柄，
   且 `Close()` 恢复的是过期 logger。服务端的可观测性由 SSE 事件流承担，
   slog 统一写 stderr。
-- **`/simulate`、`/export` 未开 HTTP 端点**。上游 `Host.Simulate` 从进程 cwd 读
-  `simulate/` 目录，与"一进程多本书"冲突，需要先把 SourceDir 参数化才能安全暴露。
-- **`/import` 未开 HTTP 端点**。管线本身已经全异步（`<-chan imp.Event`），但它会
-  长期占用 `host.exclusive`，暴露前需要补取消与进度端点。
-- **启用 `-token` 后前端 SSE 会失效**：`EventSource` 不能自定义请求头。此时要么同源使用，
-  要么把前端改成 `fetch` + `ReadableStream` 读 SSE。
+- Web 端的 `/simulate`、`/style-skills`、`/import` 等长任务会同步等待完成并返回事件列表，
+  不提供中途取消按钮；需要交互式进度面板时仍建议用 TUI。
+- **启用 `-token` 时**：普通 API 必须带 `Authorization: Bearer <token>`；浏览器
+  `EventSource` 不能自定义请求头，SSE 事件流支持 `?token=<token>` 查询参数，前端输入框
+  会自动把它带上（token 会出现在该请求的 URL/访问日志里）。
 - **重启即失忆**。服务端内存态（运行中的 Host）随进程退出消失，但**创作进度不会
   丢**——重启后对每个项目调 `/resume` 即可从 checkpoint 续跑。

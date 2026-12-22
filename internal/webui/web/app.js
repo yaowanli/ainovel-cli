@@ -28,10 +28,25 @@ function toast(msg) {
   toast._t = setTimeout(() => (t.style.display = 'none'), 4000);
 }
 
+function authToken() {
+  const urlTok = new URLSearchParams(location.search).get('token') || '';
+  return (localStorage.getItem('ainovel_token') || urlTok || '').trim();
+}
+
+function withToken(path) {
+  const tok = authToken();
+  if (!tok) return path;
+  return path + (path.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(tok);
+}
+
 async function api(path, body) {
+  const headers = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const tok = authToken();
+  if (tok) headers['Authorization'] = 'Bearer ' + tok;
   const opt = body === undefined
-    ? {}
-    : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+    ? { headers }
+    : { method: 'POST', headers, body: JSON.stringify(body) };
   const res = await fetch(path, opt);
   const text = await res.text();
   let data = {};
@@ -271,7 +286,7 @@ function connectGlobal() {
   // 单例：每次刷新都新建 EventSource 会永久泄漏服务端订阅者（一个 goroutine +
   // 一个 512 槽通道），且每次 publish 的扇出成本翻倍。
   if (globalES) globalES.close();
-  const es = new EventSource('/api/events');
+  const es = new EventSource(withToken('/api/events'));
   globalES = es;
   es.addEventListener('open', () => { $('#conn').textContent = '已连接'; $('#conn').className = 'tag done'; });
   es.addEventListener('error', () => { $('#conn').textContent = '重连中'; $('#conn').className = 'tag err'; });
@@ -298,7 +313,7 @@ function select(id) {
   // 否则"选中一本被占用的书"会把刚禁用的按钮全部重新打开。
   renderStat();
   if (projES) projES.close();
-  projES = new EventSource(`/api/projects/${id}/events`);
+  projES = new EventSource(withToken(`/api/projects/${id}/events`));
   projES.addEventListener('snapshot', (m) => {
     const s = JSON.parse(m.data).data;
     state.projects.set(s.id, s);
@@ -311,6 +326,7 @@ function select(id) {
   projES.addEventListener('error', (m) => {
     if (m.data) { try { toast(JSON.parse(m.data).data.error); } catch (_) {} }
   });
+  refreshChapters(id);
 }
 
 // ── 交互 ──
@@ -323,6 +339,14 @@ function act(fn) {
     try { await fn(state.selected); } catch (e) { toast(e.message); }
   };
 }
+
+$('#np-file').onchange = async () => {
+  const f = $('#np-file').files && $('#np-file').files[0];
+  if (!f) return;
+  const text = await f.text();
+  $('#np-prompt').value = text;
+  toast('已读取文件：' + f.name);
+};
 
 $('#np-go').onclick = async () => {
   const prompt = $('#np-prompt').value.trim();
@@ -379,6 +403,269 @@ $('#b-chapter').onclick = async () => {
 $('#steer').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $('#b-steer').click(); }
 });
+
+// ── 页签 / 章节 / 工具 / 模型 ──
+
+function showPane(name) {
+  for (const n of ['out', 'chapters', 'tools', 'models']) {
+    const pane = document.getElementById('pane-' + n);
+    if (pane) pane.style.display = n === name ? '' : 'none';
+  }
+  for (const b of document.querySelectorAll('.tabbtn')) b.classList.toggle('sel', b.dataset.tab === name);
+  if (name === 'models') loadModels();
+  if (name === 'chapters') refreshChapters();
+}
+
+for (const b of document.querySelectorAll('.tabbtn')) b.onclick = () => showPane(b.dataset.tab);
+
+function showTool(v) {
+  const box = $('#tool-result');
+  if (!box) return;
+  if (v && typeof v === 'object' && typeof v.markdown === 'string') {
+    box.textContent = v.markdown;
+    return;
+  }
+  box.textContent = typeof v === 'string' ? v : JSON.stringify(v, null, 2);
+}
+
+async function toolCall(label, path, body, render) {
+  showTool('正在执行：' + label + ' ...');
+  try {
+    const r = await api(path, body);
+    showTool(render ? render(r) : (r.data !== undefined ? r.data : r));
+    refreshProjects();
+  } catch (e) {
+    showTool(label + ' 失败：' + e.message);
+    toast(e.message);
+  }
+}
+
+function selectedID() {
+  if (!state.selected) { toast('先选一个项目'); return null; }
+  return state.selected;
+}
+function numVal(sel) {
+  const v = parseInt($(sel).value, 10);
+  return Number.isFinite(v) ? v : 0;
+}
+
+async function refreshChapters(id) {
+  const pid = id || state.selected;
+  const sel = $('#chapter-select');
+  if (!pid || !sel) return;
+  try {
+    const r = await api(`/api/projects/${pid}/chapters`);
+    const list = (r.data && r.data.chapters) || [];
+    const cur = sel.value;
+    sel.textContent = '';
+    for (const c of list) {
+      const opt = el('option', null, `第 ${c.chapter} 章 ${c.title || ''} · ${c.words || 0} 字`);
+      opt.value = String(c.chapter);
+      sel.appendChild(opt);
+    }
+    if (cur && [...sel.options].some(o => o.value === cur)) sel.value = cur;
+  } catch (_) { /* 未打开项目或无章节 */ }
+}
+
+async function loadChapter(n) {
+  const pid = state.selected;
+  if (!pid) return;
+  const ch = n || numVal('#chapter-select');
+  if (!ch) { toast('先选择章节'); return; }
+  try {
+    const r = await api(`/api/projects/${pid}/chapters/${ch}`);
+    $('#chapter-view').textContent = r.content || '';
+    showPane('chapters');
+  } catch (e) { toast(e.message); }
+}
+
+$('#ch-refresh').onclick = () => refreshChapters();
+$('#ch-load').onclick = () => loadChapter();
+
+// 验收 / 同步 / 导出
+$('#t-verify').onclick = () => { const id = selectedID(); if (id) toolCall('验收', `/api/projects/${id}/verify`, {}); };
+$('#t-sync-check').onclick = () => { const id = selectedID(); if (id) toolCall('检查手改', `/api/projects/${id}/sync`, { check: true }); };
+$('#t-sync').onclick = () => { const id = selectedID(); if (id) toolCall('接纳手改', `/api/projects/${id}/sync`, { check: false }); };
+$('#t-export').onclick = () => {
+  const id = selectedID(); if (!id) return;
+  toolCall('导出', `/api/projects/${id}/export`, {
+    format: $('#t-export-format').value,
+    from: numVal('#t-export-from'), to: numVal('#t-export-to'),
+    path: $('#t-export-path').value.trim(),
+    overwrite: $('#t-export-overwrite').checked,
+    force: $('#t-export-force').checked,
+  });
+};
+
+// 返工 / 去AI味 / 重开
+$('#t-rework-plan').onclick = () => { const id = selectedID(); if (id) toolCall('返工预览', `/api/projects/${id}/rework`, { action: 'plan', start: numVal('#t-rw-start'), end: numVal('#t-rw-end') }); };
+$('#t-rework-start').onclick = () => { const id = selectedID(); if (id) toolCall('开始返工', `/api/projects/${id}/rework`, { action: 'start', start: numVal('#t-rw-start'), end: numVal('#t-rw-end') }); };
+$('#t-rework-status').onclick = () => { const id = selectedID(); if (id) toolCall('返工状态', `/api/projects/${id}/rework`, { action: 'status' }); };
+$('#t-rework-stop').onclick = () => { const id = selectedID(); if (id) toolCall('停止返工', `/api/projects/${id}/rework`, { action: 'stop' }); };
+$('#t-deai-plan').onclick = () => { const id = selectedID(); if (id) toolCall('AI 味扫描', `/api/projects/${id}/deai`, { action: 'plan', start: numVal('#t-deai-start'), end: numVal('#t-deai-end'), all: $('#t-deai-all').checked }); };
+$('#t-deai-start-btn').onclick = () => { const id = selectedID(); if (id) toolCall('开始打磨', `/api/projects/${id}/deai`, { action: 'start', start: numVal('#t-deai-start'), end: numVal('#t-deai-end'), all: $('#t-deai-all').checked }); };
+$('#t-deai-report').onclick = () => { const id = selectedID(); if (id) toolCall('AI 味对比', `/api/projects/${id}/deai`, { action: 'report', start: numVal('#t-deai-start'), end: numVal('#t-deai-end') }); };
+$('#t-reopen').onclick = () => { const id = selectedID(); if (id) toolCall('重开', `/api/projects/${id}/reopen`, { direction: $('#t-reopen-dir').value.trim() }); };
+
+// 规则 / 诊断
+$('#t-rules-list').onclick = () => { const id = selectedID(); if (id) toolCall('规则列表', `/api/projects/${id}/rules`, { action: 'list' }); };
+$('#t-rules-sweep').onclick = () => { const id = selectedID(); if (id) toolCall('全稿扫描', `/api/projects/${id}/rules`, { action: 'sweep' }); };
+$('#t-rules-proposals').onclick = () => { const id = selectedID(); if (id) toolCall('待裁决候选', `/api/projects/${id}/rules`, { action: 'proposals' }); };
+$('#t-rules-era').onclick = () => { const id = selectedID(); if (id) toolCall('静态候选', `/api/projects/${id}/rules`, { action: 'era', era: $('#t-era').value.trim() }); };
+$('#t-rules-propose').onclick = () => { const id = selectedID(); if (id) toolCall('模型生成候选', `/api/projects/${id}/rules`, { action: 'propose', era: $('#t-era').value.trim() }); };
+$('#t-rules-adopt').onclick = () => { const id = selectedID(); if (id) toolCall('采纳候选', `/api/projects/${id}/rules`, { action: 'adopt', word: $('#t-word').value.trim() }); };
+$('#t-rules-reject').onclick = () => { const id = selectedID(); if (id) toolCall('否决候选', `/api/projects/${id}/rules`, { action: 'reject', word: $('#t-word').value.trim() }); };
+$('#t-diag').onclick = async () => {
+  const id = selectedID(); if (!id) return;
+  showTool('正在生成诊断报告...');
+  try {
+    const r = await api(`/api/projects/${id}/diag`);
+    showTool(r.data);
+  } catch (e) { showTool('诊断失败：' + e.message); toast(e.message); }
+};
+
+// 导入 / 仿写 / 风格 / Fork
+$('#t-import-go').onclick = () => {
+  const id = selectedID(); if (!id) return;
+  toolCall('导入外部小说', `/api/projects/${id}/import`, {
+    path: $('#t-import-path').value.trim(),
+    auto_confirm: $('#t-import-yes').checked,
+    continue_after: $('#t-import-cont').checked,
+  });
+};
+$('#t-sim-go').onclick = () => {
+  const id = selectedID(); if (!id) return;
+  toolCall('仿写/风格任务', `/api/projects/${id}/simulate`, {
+    mode: $('#t-sim-mode').value, source: $('#t-sim-source').value.trim(),
+  });
+};
+$('#t-fork-go').onclick = () => {
+  const id = selectedID(); if (!id) return;
+  toolCall('Fork 新版本', `/api/projects/${id}/fork`, {
+    id: $('#t-fork-id').value.trim(),
+    outline: $('#t-fork-outline').value.trim(),
+  });
+};
+
+// 阶段共创
+let coHistory = [];
+$('#t-co-pause').onclick = () => { const id = selectedID(); if (id) toolCall('进入共创', `/api/projects/${id}/cocreate`, { action: 'pause' }); };
+$('#t-co-cancel').onclick = () => { const id = selectedID(); if (id) { coHistory = []; toolCall('退出共创', `/api/projects/${id}/cocreate`, { action: 'cancel' }); } };
+$('#t-co-resume').onclick = () => { const id = selectedID(); if (id) toolCall('带草稿恢复', `/api/projects/${id}/cocreate`, { action: 'resume', draft: $('#t-co-text').value.trim() }); };
+$('#t-co-chat').onclick = async () => {
+  const id = selectedID(); if (!id) return;
+  const text = $('#t-co-text').value.trim();
+  if (!text) { toast('请填写讨论内容'); return; }
+  showTool('共创助手思考中...');
+  try {
+    const r = await api(`/api/projects/${id}/cocreate`, { action: 'chat', history: coHistory, text });
+    const d = r.data || {};
+    coHistory.push({ role: 'user', content: text });
+    if (d.raw || d.message) coHistory.push({ role: 'assistant', content: d.raw || d.message });
+    showTool({ message: d.message, prompt: d.prompt, ready: d.ready, suggestions: d.suggestions });
+  } catch (e) { showTool('共创失败：' + e.message); toast(e.message); }
+};
+
+// 模型 / Provider 配置
+let modelData = null;
+function syncModelSelectors() {
+  if (!modelData) return;
+  const roleSel = $('#m-role');
+  const provSel = $('#m-provider');
+  const modelSel = $('#m-model');
+  const curRole = roleSel.value;
+  roleSel.textContent = '';
+  for (const r of modelData.roles || []) {
+    const o = el('option', null, `${r.role} · ${r.provider}/${r.model}${r.inherited_from ? '（继承 ' + r.inherited_from + '）' : ''}`);
+    o.value = r.role;
+    roleSel.appendChild(o);
+  }
+  if (curRole && [...roleSel.options].some(o => o.value === curRole)) roleSel.value = curRole;
+  const curProv = provSel.value || modelData.default_provider;
+  provSel.textContent = '';
+  for (const p of modelData.providers || []) {
+    const o = el('option', null, p.name);
+    o.value = p.name;
+    provSel.appendChild(o);
+  }
+  if (curProv && [...provSel.options].some(o => o.value === curProv)) provSel.value = curProv;
+  else provSel.value = modelData.default_provider || (modelData.providers[0] && modelData.providers[0].name) || '';
+  syncModelsForProvider();
+}
+function syncModelsForProvider() {
+  if (!modelData) return;
+  const prov = modelData.providers.find(p => p.name === $('#m-provider').value);
+  const sel = $('#m-model');
+  sel.textContent = '';
+  for (const m of (prov && prov.models) || []) {
+    const o = el('option', null, m.name);
+    o.value = m.name;
+    sel.appendChild(o);
+  }
+}
+async function loadModels() {
+  const id = state.selected;
+  if (!id) { $('#model-result').textContent = '先选择一个项目'; return; }
+  try {
+    const r = await api(`/api/projects/${id}/models`);
+    modelData = r.data;
+    syncModelSelectors();
+    $('#model-result').textContent = JSON.stringify(modelData, null, 2);
+  } catch (e) { $('#model-result').textContent = '加载模型配置失败：' + e.message; }
+}
+$('#m-provider').onchange = syncModelsForProvider;
+$('#m-refresh').onclick = () => loadModels();
+$('#m-switch').onclick = async () => {
+  const id = selectedID(); if (!id) return;
+  try {
+    await api(`/api/projects/${id}/model`, { role: $('#m-role').value, provider: $('#m-provider').value, model: $('#m-model').value });
+    toast('模型已切换');
+    loadModels();
+  } catch (e) { toast(e.message); }
+};
+$('#m-thinking-btn').onclick = async () => {
+  const id = selectedID(); if (!id) return;
+  try {
+    await api(`/api/projects/${id}/model`, { role: $('#m-role').value, thinking: $('#m-thinking').value.trim() });
+    toast('推理强度已设置');
+    loadModels();
+  } catch (e) { toast(e.message); }
+};
+$('#cfg-save').onclick = async () => {
+  const id = selectedID(); if (!id) return;
+  let models = [];
+  try { if ($('#cfg-models').value.trim()) models = JSON.parse($('#cfg-models').value); } catch (_) { toast('models JSON 格式错误'); return; }
+  try {
+    await api(`/api/projects/${id}/configure-model`, {
+      provider: $('#cfg-provider').value.trim(),
+      type: $('#cfg-type').value.trim(),
+      base_url: $('#cfg-base').value.trim(),
+      api_key: $('#cfg-key').value.trim(),
+      api_key_action: $('#cfg-key-action').value,
+      models,
+    });
+    toast('Provider 已保存');
+    loadModels();
+  } catch (e) { toast(e.message); }
+};
+$('#cfg-base').addEventListener('change', () => {
+  if (modelData && $('#cfg-provider').value) {
+    const p = modelData.providers.find(x => x.name === $('#cfg-provider').value.trim());
+    if (p && !$('#cfg-base').value) $('#cfg-base').value = p.base_url || '';
+  }
+});
+
+// token 初始化：URL/localStorage -> 输入框
+(function initToken() {
+  const tok = authToken();
+  $('#token').value = tok;
+  $('#token').onchange = () => {
+    localStorage.setItem('ainovel_token', $('#token').value.trim());
+    toast('token 已更新，正在重连事件流');
+    connectGlobal();
+    if (state.selected) select(state.selected);
+  };
+})();
 
 (async function init() {
   try {

@@ -112,6 +112,19 @@ func (h *Host) importModelRuntime(role string, model agentcore.ChatModel) imp.Mo
 
 // Simulate 读取 simulate 目录并生成或增量更新仿写画像。
 func (h *Host) Simulate(ctx context.Context) (<-chan sim.Event, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return nil, fmt.Errorf("get working dir: %w", err)
+	}
+	return h.SimulateFrom(ctx, filepath.Join(wd, "simulate"))
+}
+
+// SimulateFrom 与 Simulate 相同，但语料目录由调用方显式指定。
+// 多项目服务端必须用项目目录而不是进程 cwd，避免 N 本书共用一个 simulate 目录。
+func (h *Host) SimulateFrom(ctx context.Context, sourceDir string) (<-chan sim.Event, error) {
+	if strings.TrimSpace(sourceDir) == "" {
+		return nil, fmt.Errorf("simulate 语料目录不能为空")
+	}
 	if err := h.acquireExclusive("生成仿写画像"); err != nil {
 		return nil, err
 	}
@@ -120,11 +133,6 @@ func (h *Host) Simulate(ctx context.Context) (<-chan sim.Event, error) {
 	h.exclusiveCancel = cancel
 	h.mu.Unlock()
 
-	wd, err := os.Getwd()
-	if err != nil {
-		h.releaseExclusive()
-		return nil, fmt.Errorf("get working dir: %w", err)
-	}
 	deps := sim.Deps{
 		Store: h.store,
 		LLM:   newUsageTrackedModel(h.models.ForRole("simulate"), "simulate", h.usage.Record),
@@ -133,7 +141,7 @@ func (h *Host) Simulate(ctx context.Context) (<-chan sim.Event, error) {
 			Merge:  h.bundle.Prompts.SimulationMerge,
 		},
 	}
-	ch, err := sim.Run(ctx, deps, sim.Options{SourceDir: filepath.Join(wd, "simulate")})
+	ch, err := sim.Run(ctx, deps, sim.Options{SourceDir: sourceDir})
 	if err != nil {
 		h.releaseExclusive()
 		return nil, err

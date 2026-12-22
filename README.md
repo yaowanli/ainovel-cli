@@ -319,6 +319,8 @@ docker compose run --rm ainovel --headless --prompt "写一本悬疑短篇"
 
 每本小说绑定到启动目录，产物落在 `{cwd}/output/novel/`。换目录启动 = 换一本，`cd` 回去启动 = 自动从最近 checkpoint 恢复。配置 `~/.ainovel/config.json` 全局共享，无需复制。
 
+也可以用多项目 Web 控制台（`ainovel-server`）统一管理 `workspace/` 下的全部小说、挂载外部已有书，并在页面里使用验收、导出、同步、返工、去 AI 味、重开、规则扫描、诊断、导入、仿写/风格 skill、版本 fork、阶段共创和模型/Provider 配置等能力；运行方式见 `cmd/ainovel-server/README.md`。
+
 ### 配置文件
 
 首次运行时自动引导生成配置文件 `~/.ainovel/config.json`。进入 TUI 后可输入 `/config` 新增或编辑 Provider、保存多个模型并为每个模型设置上下文窗口；保存后立即生效。`/model` 用于在这些已保存模型之间切换。
