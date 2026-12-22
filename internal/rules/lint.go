@@ -12,9 +12,15 @@ import (
 //   - markdown_residue：正文残留 ** 加粗、首行之外的 # 标题行（导出 txt 会裸露符号）
 //   - non_cjk_fragments：连续拉丁字母片段（模型语言混杂，如中文正文裸混 "pattern"）
 func Lint(text string) []Violation {
+	return LintWithAllowedTerms(text, nil)
+}
+
+// LintWithAllowedTerms 与 Lint 相同，但把 allowed 中的拉丁字母词视为合法术语：
+// 命中这些词（大小写不敏感、完整词边界匹配）的片段不计入 non_cjk_fragments。
+func LintWithAllowedTerms(text string, allowed []string) []Violation {
 	var vs []Violation
 	vs = appendMarkdownResidue(vs, text)
-	vs = appendNonCJKFragments(vs, text)
+	vs = appendNonCJKFragments(vs, text, allowed)
 	return vs
 }
 
@@ -56,8 +62,25 @@ var latinFragmentRe = regexp.MustCompile(`[A-Za-z]{2,}`)
 
 // appendNonCJKFragments 报告拉丁字母片段的总次数与去重示例。
 // 现代题材的合法英文（品牌名/缩写）也会命中——warning 级事实，由评审按题材裁定。
-func appendNonCJKFragments(vs []Violation, text string) []Violation {
+func appendNonCJKFragments(vs []Violation, text string, allowed []string) []Violation {
+	allowedSet := make(map[string]struct{}, len(allowed))
+	for _, term := range allowed {
+		term = strings.ToLower(strings.TrimSpace(term))
+		if term != "" {
+			allowedSet[term] = struct{}{}
+		}
+	}
 	matches := latinFragmentRe.FindAllString(text, -1)
+	if len(allowedSet) > 0 {
+		filtered := matches[:0]
+		for _, m := range matches {
+			if _, ok := allowedSet[strings.ToLower(m)]; ok {
+				continue
+			}
+			filtered = append(filtered, m)
+		}
+		matches = filtered
+	}
 	if len(matches) == 0 {
 		return vs
 	}

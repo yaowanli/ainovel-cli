@@ -1118,14 +1118,27 @@ func buildChapterContractView(contract *domain.BookContract, chapter int) map[st
 		if scene.EffectiveMode() == domain.SceneModeFull {
 			hasFull = true
 		}
-		ownedScenes = append(ownedScenes, map[string]any{
+		item := map[string]any{
 			"id":      scene.ID,
 			"mode":    mode,
 			"time":    scene.Time,
 			"place":   scene.Place,
 			"summary": scene.Summary,
 			"beat_id": scene.BeatID,
-		})
+		}
+		if scene.Goal != "" {
+			item["goal"] = scene.Goal
+		}
+		if scene.Obstacle != "" {
+			item["obstacle"] = scene.Obstacle
+		}
+		if scene.Turn != "" {
+			item["turn"] = scene.Turn
+		}
+		if scene.Stakes != "" {
+			item["stakes"] = scene.Stakes
+		}
+		ownedScenes = append(ownedScenes, item)
 	}
 	ownedBeats := make([]map[string]any, 0)
 	for _, beat := range contract.Beats {
@@ -1162,6 +1175,36 @@ func buildChapterContractView(contract *domain.BookContract, chapter int) map[st
 		if len(endings) > 0 {
 			view["endings"] = endings
 		}
+	}
+	// 戏剧性层：高潮章的明确选择/代价，以及全书声明了 goal/obstacle/turn/stakes 的场景概览。
+	// Editor 在全局/弧级审阅时据此做 dramaturgy review；Writer 写高潮章时也需对照落地。
+	if contract.ClimaxChapter > 0 {
+		climax := map[string]any{"chapter": contract.ClimaxChapter}
+		if contract.ClimaxChoice != "" {
+			climax["choice"] = contract.ClimaxChoice
+		}
+		if contract.ClimaxCost != "" {
+			climax["cost"] = contract.ClimaxCost
+		}
+		view["climax"] = climax
+	}
+	var dramaScenes []map[string]any
+	for _, scene := range contract.Scenes {
+		if scene.Goal == "" && scene.Obstacle == "" && scene.Turn == "" && scene.Stakes == "" {
+			continue
+		}
+		dramaScenes = append(dramaScenes, map[string]any{
+			"id":            scene.ID,
+			"owner_chapter": scene.OwnerChapter,
+			"summary":       scene.Summary,
+			"goal":          scene.Goal,
+			"obstacle":      scene.Obstacle,
+			"turn":          scene.Turn,
+			"stakes":        scene.Stakes,
+		})
+	}
+	if len(dramaScenes) > 0 {
+		view["dramaturgy_scenes"] = dramaScenes
 	}
 	return view
 }

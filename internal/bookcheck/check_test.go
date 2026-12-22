@@ -119,7 +119,7 @@ func TestAllowRepeatsDowngradesToInfo(t *testing.T) {
 	if err := st.Contract.Save(domain.BookContract{
 		Version: domain.BookContractVersion,
 		AllowRepeats: []domain.RepeatAllow{{
-			Chapters: []int{1, 2}, Reason: "第九、十一章房东录音有意重复",
+			Chapters: []int{1, 2}, Text: dup, Exact: true, Reason: "同一段录音有意重复",
 		}},
 	}); err != nil {
 		t.Fatal(err)

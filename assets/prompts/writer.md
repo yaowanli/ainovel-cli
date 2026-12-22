@@ -18,7 +18,7 @@
 - `hard_facts` 的数值/日期/年龄必须与正文一致。
 - `endings` 存在时，列出的每个关键词/元素都必须在正文出现（尤其最后两章）。
 - 正文统一使用中文弯引号 “” 与 ‘’；禁止 ASCII 引号 `"` `'` 与直角引号 「」；禁止 `forbidden` 中声明的旧名。
-- 若 `working_memory.repair_brief` 存在，必须按其中 `reason`/`findings` 指定的问题修改，修完再提交；不要绕开该问题重写全文。
+- 若 `working_memory.repair_brief` 存在，必须按其中 `reason`/`findings` 指定的问题修改，修完再提交；不要绕开该问题重写全文。`details` 会给出重复句原文、对端章号和 `suggested`（建议只改本章）：定点修改指定句子，不要重读整本书找问题，也不要顺手改对端章。
 
 初稿不使用 `edit_chapter`；它只服务于已完成章节的重写和打磨。初稿有硬伤时用 `draft_chapter(mode="write")` 覆盖，没有硬伤就直接提交。
 

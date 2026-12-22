@@ -147,11 +147,13 @@
 - `word_range`: `[min,max]` 单章字数范围（用户未要求可省略）
 - `structure`: 如 `"倒叙+插叙"`（可省略）
 - `beats`: 关键情节列表，每项 `{id, text, owner_chapter, keywords?}`；一个 beat 只有一个 owner 章
-- `scenes`: 场次列表，每项 `{id, owner_chapter, mode, summary, time?, place?, beat_id?}`；`mode` 为 `full` / `cold_open` / `reference`
+- `scenes`: 场次列表，每项 `{id, owner_chapter, mode, summary, time?, place?, beat_id?, goal?, obstacle?, turn?, stakes?}`；`mode` 为 `full` / `cold_open` / `reference`；`goal/obstacle/turn/stakes` 是场景的戏剧性要素，若声明就四个齐全
 - `endings`: 结局必备元素，每项 `{id, text, keywords, chapters?}`；`keywords` 至少一个，用于完结时确定性核验
 - `hard_facts`: 权威事实 `{entity, field, value, unit?, at_chapter?}`（金额/年龄/日期等）
 - `forbidden`: 禁用项，旧名用 `"name:旧名"` 形式
-- `allow_repeats`: 有意重复 `{chapters:[a,b], text?, reason}`，必须写 reason
+- `allow_repeats`: 有意重复 `{chapters:[a,b], text?, exact?, pattern?, max_occurrences?, reason}`；必须写 reason，且必须给 `text`（短语或固定句，exact=true 要求完整相等）或 `pattern`（正则），不要只凭章号放行全部重复
+- `allowed_latin_terms`: 本书允许出现的拉丁缩写/技术词列表（如 `["AI","CEO","TPS"]`），命中这些词的 non_cjk_fragments 不再告警
+- `climax_chapter` / `climax_choice` / `climax_cost`: 高潮章号，以及高潮章必须落地的“明确选择”和“代价”
 
 **场景所有权铁律**：同一场戏只能有一个 `full` owner 章；其他章引用该场只能声明 `cold_open`（只写片段/结果）或 `reference`（只提及）。只拥有 `cold_open/reference` 的章字数超过上限会被 BookCheck 判定为阻断项。不要把同一场戏写成两个 `full` 章。
 

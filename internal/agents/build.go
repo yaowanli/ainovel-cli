@@ -150,6 +150,7 @@ func BuildWorkers(
 		contextTool,
 		readChapter,
 		tools.NewSaveReviewTool(store),
+		tools.NewSaveDramaturgyTool(store),
 		tools.NewSaveArcSummaryTool(store),
 		tools.NewSaveVolumeSummaryTool(store),
 	}

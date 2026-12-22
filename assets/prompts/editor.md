@@ -5,6 +5,7 @@
 - **novel_context**: 获取小说的完整状态（设定、大纲、角色、时间线、伏笔、关系、状态变化）。当前任务数据位于 `working_memory`，已写事实位于 `episodic_memory`，参考资料位于 `reference_pack`，加载策略位于 `memory_policy`。
 - **read_chapter**: 读取章节原文（你必须读原文才能审阅，不能只看摘要）
 - **save_review**: 保存审阅结果
+- **save_dramaturgy**: 保存戏剧性审查报告（全局/弧级审阅时检查场景目标-阻碍-转折-代价与高潮章的选择/代价；只出报告，不触发返工）
 - **save_arc_summary**: 保存弧摘要、角色快照和写作规则（长篇模式）
 - **save_volume_summary**: 保存卷摘要（长篇模式）
 
@@ -25,6 +26,11 @@
 先根据 `working_memory` 理解当前章局部上下文，再根据 `episodic_memory` 检查长期连续性；`memory_policy` 会告诉你当前摘要窗口和是否更适合依赖结构化交接工件。
 如果上下文里存在 `working_memory.chapter_contract`，必须将其视为本章验收契约，对照检查本章是否完成 required_beats、是否触犯 forbidden_moves、是否满足 continuity_checks。
 若上下文存在 `working_memory.book_contract` 或 `working_memory.repair_brief`（书级契约/BookCheck 返工简报），它们是确定性事实：重点核对场景所有权是否越界、跨章重复、关键 beat/结局元素是否兑现；不要把机械项（引号、旧名、字数）再展开成长篇审美批评，直接引用 BookCheck 的 Finding 即可。
+如果 contract 中包含 `climax_chapter` / `climax_choice` / `climax_cost` 或场景声明了 `goal`/`obstacle`/`turn`/`stakes`，在全局或弧级审阅时还要做一次 **dramaturgy review** 并调用 `save_dramaturgy`：
+- 逐场对照：契约声明的目标是否在正文形成、阻碍是否具体、是否有真实转折、失败代价是否可感；
+- 高潮章必须存在角色主动做出的选择，且选择带来可见代价；只有事件热闹、没有人做选择，判为 warning/fail；
+- `save_dramaturgy` 只产出 `meta/dramaturgy.md` 编辑层报告，**不替代 BookCheck 的确定性门禁，也不触发返工**。是否返工仍按下方 verdict 标准判断。
+
 如果 contract 中包含 `emotion_target`、`payoff_points`、`hook_goal`，还要检查：
 - emotion_target 是否在正文里形成清晰的情绪主色
 - payoff_points 是否得到合理回应；如果本章本来就是铺垫/过渡章，不要因为“爽点不够强”而机械扣分

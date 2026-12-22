@@ -107,7 +107,7 @@ func TestCommitChapterRejectsUnownedSceneClaim(t *testing.T) {
 	}
 }
 
-func TestCommitDeferredDuplicateEnqueuesRepairBrief(t *testing.T) {
+func TestCommitDoesNotEnqueueCrossChapterDuplicateEarly(t *testing.T) {
 	s := newBookGateStore(t, 3)
 	dup := "窗外的雨落在青石板上发出细密的声响，他把手中的旧信折好放进铁盒，又把铁盒推到桌角最暗的地方，转身吹灭了灯。"
 	if err := s.Drafts.SaveDraft(1, "第一章\n\n"+dup); err != nil {
@@ -135,20 +135,12 @@ func TestCommitDeferredDuplicateEnqueuesRepairBrief(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if progress.Flow != domain.FlowRewriting {
-		t.Fatalf("flow = %s, want rewriting", progress.Flow)
+	if progress.Flow == domain.FlowRewriting || len(progress.PendingRewrites) != 0 {
+		t.Fatalf("cross-chapter duplicate must wait for completion gate, got flow=%s pending=%v",
+			progress.Flow, progress.PendingRewrites)
 	}
-	if len(progress.PendingRewrites) != 2 || progress.PendingRewrites[0] != 1 || progress.PendingRewrites[1] != 2 {
-		t.Fatalf("pending rewrites = %v, want [1 2]", progress.PendingRewrites)
-	}
-	for _, ch := range []int{1, 2} {
-		brief, err := s.RepairBriefs.Load(ch)
-		if err != nil || brief == nil {
-			t.Fatalf("expected repair brief for chapter %d, brief=%+v err=%v", ch, brief, err)
-		}
-		if brief.Kind != domain.RepairCompress || len(brief.Findings) == 0 {
-			t.Fatalf("unexpected brief for chapter %d: %+v", ch, brief)
-		}
+	if brief, _ := s.RepairBriefs.Load(2); brief != nil {
+		t.Fatalf("no repair brief should be created before completion: %+v", brief)
 	}
 }
 
@@ -175,8 +167,21 @@ func TestCompletionBlockedByBookCheckDoesNotMarkComplete(t *testing.T) {
 	if progress.Phase == domain.PhaseComplete {
 		t.Fatal("book with blocking BookCheck findings must not be marked complete")
 	}
-	if progress.Flow != domain.FlowRewriting || len(progress.PendingRewrites) != 2 {
-		t.Fatalf("expected rewriting queue [1 2], got flow=%s pending=%v", progress.Flow, progress.PendingRewrites)
+	if progress.Flow != domain.FlowRewriting || len(progress.PendingRewrites) != 1 || progress.PendingRewrites[0] != 2 {
+		t.Fatalf("expected single-owner rewriting queue [2], got flow=%s pending=%v", progress.Flow, progress.PendingRewrites)
+	}
+	brief, err := s.RepairBriefs.Load(2)
+	if err != nil || brief == nil {
+		t.Fatalf("expected repair brief for owner chapter 2, brief=%+v err=%v", brief, err)
+	}
+	if len(brief.Details) == 0 || brief.Details[0].Evidence == "" {
+		t.Fatalf("repair brief must carry duplicate sentence evidence: %+v", brief)
+	}
+	if len(brief.Details[0].OtherChapters) != 1 || brief.Details[0].OtherChapters[0] != 1 {
+		t.Fatalf("repair brief must carry other chapter: %+v", brief.Details[0])
+	}
+	if brief.Details[0].Suggested == "" {
+		t.Fatalf("repair brief must carry suggested action: %+v", brief.Details[0])
 	}
 	report, err := s.BookCheck.Load()
 	if err != nil || report == nil {

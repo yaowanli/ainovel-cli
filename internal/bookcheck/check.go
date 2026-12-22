@@ -139,6 +139,8 @@ func CheckBook(st *store.Store, cfg Config) (*domain.BookCheckReport, error) {
 // chapter 可以尚未完成（commit 前置校验），因此 other 章来自 Progress.CompletedChapters。
 func CheckChapter(st *store.Store, chapter int, content string, cfg Config) (*domain.BookCheckReport, error) {
 	cfg = cfg.Normalize()
+	// 单章提交只做当场可改的卫生与契约声明检查；跨章重复留到完结门禁统一处理。
+	cfg.SkipCrossChapterDuplicates = true
 	progress, err := st.Progress.Load()
 	if err != nil {
 		return nil, fmt.Errorf("bookcheck: load progress: %w", err)
@@ -252,42 +254,46 @@ func checkInputs(inputs []ChapterInput, contract *domain.BookContract, cfg Confi
 		out.Findings = append(out.Findings, checkHygiene(in, contract)...)
 	}
 
-	// 2. 重复：只保留涉及 onlyChapter 的组
-	exact, exactCount := findExactParagraphDuplicates(inputs, contract, cfg)
-	near := findNearDuplicateParagraphs(inputs, contract, cfg)
-	sent, sentCount := findDuplicateSentences(inputs, contract, cfg)
-	for _, f := range exact {
-		if onlyChapter == 0 || containsInt(f.Chapters, onlyChapter) {
-			out.Findings = append(out.Findings, f)
-			if f.Blocking() {
-				out.Stats.DuplicateBlocks++
+	// 2. 重复：只保留涉及 onlyChapter 的组。commit 期单章增量检查跳过跨章重复，
+	//    统一留到完结/验收阶段扫描，避免未写完就返工、以及一对重复章被双方同时入队。
+	if onlyChapter == 0 || !cfg.SkipCrossChapterDuplicates {
+		exact, exactCount := findExactParagraphDuplicates(inputs, contract, cfg)
+		near := findNearDuplicateParagraphs(inputs, contract, cfg)
+		sent, sentCount := findDuplicateSentences(inputs, contract, cfg)
+		for _, f := range exact {
+			if onlyChapter == 0 || containsInt(f.Chapters, onlyChapter) {
+				out.Findings = append(out.Findings, f)
+				if f.Blocking() {
+					out.Stats.DuplicateBlocks++
+				}
 			}
 		}
-	}
-	for _, f := range near {
-		if onlyChapter == 0 || containsInt(f.Chapters, onlyChapter) {
-			out.Findings = append(out.Findings, f)
-		}
-	}
-	for _, f := range sent {
-		if onlyChapter == 0 || containsInt(f.Chapters, onlyChapter) {
-			out.Findings = append(out.Findings, f)
-			if f.Blocking() {
-				out.Stats.DuplicateSents++
+		for _, f := range near {
+			if onlyChapter == 0 || containsInt(f.Chapters, onlyChapter) {
+				out.Findings = append(out.Findings, f)
 			}
 		}
-	}
-	if onlyChapter == 0 {
-		out.Stats.DuplicateBlocks = exactCount + countBlocking(near)
-		out.Stats.DuplicateSents = sentCount
-	} else {
-		_ = exactCount
-		_ = sentCount
+		for _, f := range sent {
+			if onlyChapter == 0 || containsInt(f.Chapters, onlyChapter) {
+				out.Findings = append(out.Findings, f)
+				if f.Blocking() {
+					out.Stats.DuplicateSents++
+				}
+			}
+		}
+		if onlyChapter == 0 {
+			out.Stats.DuplicateBlocks = exactCount + countBlocking(near)
+			out.Stats.DuplicateSents = sentCount
+		}
 	}
 
 	// 3. 契约检查
 	if contract != nil {
 		out.Findings = append(out.Findings, checkContract(inputs, byChapter, contract, cfg, onlyChapter)...)
+		if onlyChapter == 0 {
+			out.Findings = append(out.Findings, checkHardFacts(inputs, contract)...)
+			out.Findings = append(out.Findings, checkDramaturgy(contract, byChapter)...)
+		}
 	}
 
 	// 4. 风格统计（仅全量检查；样本不足时 Compute 返回 nil）
@@ -375,7 +381,11 @@ func checkHygiene(in ChapterInput, contract *domain.BookContract) []domain.Findi
 			}
 		}
 	}
-	for _, v := range rules.Lint(content) {
+	var allowedLatin []string
+	if contract != nil {
+		allowedLatin = contract.AllowedLatinTerms
+	}
+	for _, v := range rules.LintWithAllowedTerms(content, allowedLatin) {
 		sev := domain.SeverityWarning
 		rule := "text_lint_" + v.Rule
 		if v.Rule == "markdown_residue" {
@@ -550,7 +560,7 @@ func checkContract(inputs []ChapterInput, byChapter map[int]ChapterInput, contra
 				break
 			}
 		}
-		if !hasFull {
+		if !hasFull && (onlyChapter == 0 || !cfg.SkipCrossChapterDuplicates) {
 			words := CountWords(in.Content)
 			if words > cfg.MaxNonFullWords {
 				findings = append(findings, domain.Finding{
@@ -579,14 +589,8 @@ func checkStyle(inputs []ChapterInput) []domain.Finding {
 		return nil
 	}
 	var findings []domain.Finding
-	if stats.TitleFormats != nil && stats.TitleFormats.WithPrefix > 0 && stats.TitleFormats.WithoutPrefix > 0 {
-		findings = append(findings, domain.Finding{
-			Rule:     "title_format_mixed",
-			Severity: domain.SeverityWarning,
-			Evidence: fmt.Sprintf("带前缀 %d / 无前缀 %d", stats.TitleFormats.WithPrefix, stats.TitleFormats.WithoutPrefix),
-			Message:  "章节标题是否带「第N章」前缀不统一",
-		})
-	}
+	// 原始 Markdown 标题行的“第N章”前缀差异会在导出时被 canonical title 统一，
+	// 不再作为 BookCheck 噪音告警；这里只保留真正影响成品的统计信号。
 	if stats.Ending.ShortRatio >= 0.9 {
 		findings = append(findings, domain.Finding{
 			Rule:     "ending_shape_uniform",

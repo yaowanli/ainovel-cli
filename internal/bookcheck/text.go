@@ -1,6 +1,7 @@
 package bookcheck
 
 import (
+	"regexp"
 	"sort"
 	"strings"
 	"unicode"
@@ -115,28 +116,125 @@ func snippet(s string, maxRunes int) string {
 	return string(r[:maxRunes]) + "…"
 }
 
-// repeatAllowed 返回一对章节之间某段重复文本是否被契约显式允许。
-func repeatAllowed(chA, chB int, text string, allows []domain.RepeatAllow) (bool, string) {
-	normText := normalizeKeepAlnum(text)
-	for _, allow := range allows {
-		hasA, hasB := false, false
-		for _, ch := range allow.Chapters {
-			if ch == chA {
-				hasA = true
-			}
-			if ch == chB {
-				hasB = true
-			}
-		}
-		if !hasA || !hasB {
+type repeatRuleMatch struct {
+	allowed bool
+	reason  string
+	rule    int
+}
+
+type repeatUsageKey struct {
+	rule int
+	a    int
+	b    int
+}
+
+// repeatMatcher 把契约的 allow_repeats 预编译成可复用匹配器：
+//   - exact=true 要求规范化后完整相等，适合固定短句/口号；
+//   - 默认只允许重复文本包含 Text（短语级），不再反向放行任意短句；
+//   - pattern 用正则匹配原文；
+//   - max_occurrences 限制同一对章使用同一规则的次数（0 不限制）。
+type repeatMatcher struct {
+	allows   []domain.RepeatAllow
+	patterns []*regexp.Regexp
+	usage    map[repeatUsageKey]int
+}
+
+func newRepeatMatcher(c *domain.BookContract) *repeatMatcher {
+	m := &repeatMatcher{usage: make(map[repeatUsageKey]int)}
+	if c == nil {
+		return m
+	}
+	m.allows = c.AllowRepeats
+	m.patterns = make([]*regexp.Regexp, len(m.allows))
+	for i, allow := range m.allows {
+		if strings.TrimSpace(allow.Pattern) == "" {
 			continue
 		}
-		allowNorm := normalizeKeepAlnum(allow.Text)
-		if allowNorm == "" || strings.Contains(normText, allowNorm) || strings.Contains(allowNorm, normText) {
-			return true, allow.Reason
+		re, err := regexp.Compile(allow.Pattern)
+		if err == nil {
+			m.patterns[i] = re
 		}
 	}
-	return false, ""
+	return m
+}
+
+// find 返回某对章节与某段重复文本命中的 allow 规则；不消耗 max_occurrences 配额。
+func (m *repeatMatcher) find(chA, chB int, text string) repeatRuleMatch {
+	if m == nil || len(m.allows) == 0 {
+		return repeatRuleMatch{rule: -1}
+	}
+	if chA > chB {
+		chA, chB = chB, chA
+	}
+	normText := normalizeKeepAlnum(text)
+	for i, allow := range m.allows {
+		if !allowCoversPair(allow, chA, chB) {
+			continue
+		}
+		matched := false
+		hasConstraint := false
+		if strings.TrimSpace(allow.Text) != "" {
+			hasConstraint = true
+			allowNorm := normalizeKeepAlnum(allow.Text)
+			if allowNorm == "" {
+				continue
+			}
+			if allow.Exact {
+				matched = normText == allowNorm
+			} else {
+				matched = strings.Contains(normText, allowNorm)
+			}
+			if !matched {
+				continue
+			}
+		}
+		if re := m.patterns[i]; re != nil {
+			hasConstraint = true
+			if !re.MatchString(text) && !re.MatchString(normText) {
+				continue
+			}
+			matched = true
+		}
+		if !hasConstraint || !matched {
+			continue
+		}
+		return repeatRuleMatch{allowed: true, reason: allow.Reason, rule: i}
+	}
+	return repeatRuleMatch{rule: -1}
+}
+
+// claim 在匹配成功且未超过 max_occurrences 时消耗一次配额。
+func (m *repeatMatcher) claim(chA, chB int, text string) repeatRuleMatch {
+	res := m.find(chA, chB, text)
+	if !res.allowed {
+		return res
+	}
+	if chA > chB {
+		chA, chB = chB, chA
+	}
+	max := m.allows[res.rule].MaxOccurrences
+	if max <= 0 {
+		return res
+	}
+	key := repeatUsageKey{rule: res.rule, a: chA, b: chB}
+	if m.usage[key] >= max {
+		return repeatRuleMatch{allowed: false, rule: -1}
+	}
+	m.usage[key]++
+	return res
+}
+
+func allowCoversPair(allow domain.RepeatAllow, chA, chB int) bool {
+	hasA, hasB := false, false
+	for _, ch := range allow.Chapters {
+		if ch == chA {
+			hasA = true
+		}
+		if ch == chB {
+			hasB = true
+		}
+	}
+	return hasA && hasB
 }
 
 type chapterPair struct{ a, b int }
@@ -157,6 +255,12 @@ func findExactParagraphDuplicates(inputs []ChapterInput, contract *domain.BookCo
 			byNorm[pp.normStr] = append(byNorm[pp.normStr], &pp)
 		}
 	}
+	norms := make([]string, 0, len(byNorm))
+	for norm := range byNorm {
+		norms = append(norms, norm)
+	}
+	sort.Strings(norms)
+	matcher := newRepeatMatcher(contract)
 
 	type agg struct {
 		count    int
@@ -168,7 +272,8 @@ func findExactParagraphDuplicates(inputs []ChapterInput, contract *domain.BookCo
 		allowed bool
 	}
 	mixed := make(map[key2]*agg)
-	for norm, group := range byNorm {
+	for _, norm := range norms {
+		group := byNorm[norm]
 		if len(group) < 2 {
 			continue
 		}
@@ -178,15 +283,15 @@ func findExactParagraphDuplicates(inputs []ChapterInput, contract *domain.BookCo
 					continue
 				}
 				key := sortPair(group[i].chapter, group[j].chapter)
-				ok, reason := repeatAllowed(key.a, key.b, norm, allows(contract))
-				k := key2{pair: key, allowed: ok}
+				res := matcher.claim(key.a, key.b, norm)
+				k := key2{pair: key, allowed: res.allowed}
 				ag := mixed[k]
 				if ag == nil {
 					ag = &agg{evidence: snippet(group[i].raw, 60)}
 					mixed[k] = ag
 				}
 				ag.count++
-				ag.reason = reason
+				ag.reason = res.reason
 			}
 		}
 	}
@@ -232,13 +337,6 @@ func findExactParagraphDuplicates(inputs []ChapterInput, contract *domain.BookCo
 	return findings, total
 }
 
-func allows(c *domain.BookContract) []domain.RepeatAllow {
-	if c == nil {
-		return nil
-	}
-	return c.AllowRepeats
-}
-
 // findNearDuplicateParagraphs 用 8-gram Jaccard 找出近似重复段落，按章节对聚合。
 func findNearDuplicateParagraphs(inputs []ChapterInput, contract *domain.BookContract, cfg Config) []domain.Finding {
 	var all []paragraph
@@ -260,11 +358,16 @@ func findNearDuplicateParagraphs(inputs []ChapterInput, contract *domain.BookCon
 	}
 
 	overlap := make(map[chapterPair]int)
-	for gram, ids := range postings {
+	grams := make([]string, 0, len(postings))
+	for gram := range postings {
+		grams = append(grams, gram)
+	}
+	sort.Strings(grams)
+	for _, gram := range grams {
+		ids := postings[gram]
 		if len(ids) < 2 || len(ids) > 400 {
 			continue
 		}
-		_ = gram
 		for x := 0; x < len(ids); x++ {
 			for y := x + 1; y < len(ids); y++ {
 				if all[ids[x]].chapter == all[ids[y]].chapter {
@@ -287,7 +390,18 @@ func findNearDuplicateParagraphs(inputs []ChapterInput, contract *domain.BookCon
 		reason   string
 	}
 	pairs := make(map[chapterPair]*agg)
+	paraPairs := make([]chapterPair, 0, len(overlap))
 	for paraPair := range overlap {
+		paraPairs = append(paraPairs, paraPair)
+	}
+	sort.Slice(paraPairs, func(i, j int) bool {
+		if paraPairs[i].a != paraPairs[j].a {
+			return paraPairs[i].a < paraPairs[j].a
+		}
+		return paraPairs[i].b < paraPairs[j].b
+	})
+	matcher := newRepeatMatcher(contract)
+	for _, paraPair := range paraPairs {
 		a, b := paraPair.a, paraPair.b
 		setA, setB := shingleSets[a], shingleSets[b]
 		inter := 0
@@ -305,13 +419,13 @@ func findNearDuplicateParagraphs(inputs []ChapterInput, contract *domain.BookCon
 			continue
 		}
 		key := sortPair(all[a].chapter, all[b].chapter)
-		ok, reason := repeatAllowed(key.a, key.b, all[a].raw, allows(contract))
+		res := matcher.claim(key.a, key.b, all[a].raw)
 		ag := pairs[key]
 		if ag == nil {
 			ag = &agg{evidence: snippet(all[a].raw, 60), score: score}
 			pairs[key] = ag
 		}
-		if !ok {
+		if !res.allowed {
 			ag.count++
 			if score > ag.score {
 				ag.score = score
@@ -319,7 +433,7 @@ func findNearDuplicateParagraphs(inputs []ChapterInput, contract *domain.BookCon
 			}
 		} else {
 			ag.allowed = true
-			ag.reason = reason
+			ag.reason = res.reason
 		}
 	}
 
@@ -380,6 +494,7 @@ func findDuplicateSentences(inputs []ChapterInput, contract *domain.BookContract
 			set[in.Chapter] = struct{}{}
 		}
 	}
+	matcher := newRepeatMatcher(contract)
 	type item struct {
 		norm     string
 		chapters []int
@@ -387,7 +502,13 @@ func findDuplicateSentences(inputs []ChapterInput, contract *domain.BookContract
 		reason   string
 	}
 	var items []item
-	for norm, set := range sentChapters {
+	norms := make([]string, 0, len(sentChapters))
+	for norm := range sentChapters {
+		norms = append(norms, norm)
+	}
+	sort.Strings(norms)
+	for _, norm := range norms {
+		set := sentChapters[norm]
 		if len(set) < 2 {
 			continue
 		}
@@ -396,21 +517,19 @@ func findDuplicateSentences(inputs []ChapterInput, contract *domain.BookContract
 			chs = append(chs, ch)
 		}
 		sort.Ints(chs)
-		allowed := false
+		allowed := true
 		reason := ""
-		unallowed := false
-		for i := 0; i < len(chs); i++ {
+		for i := 0; i < len(chs) && allowed; i++ {
 			for j := i + 1; j < len(chs); j++ {
-				ok, r := repeatAllowed(chs[i], chs[j], norm, allows(contract))
-				if ok {
-					allowed = true
-					reason = r
-				} else {
-					unallowed = true
+				res := matcher.claim(chs[i], chs[j], sentRaw[norm])
+				if !res.allowed {
+					allowed = false
+					break
 				}
+				reason = res.reason
 			}
 		}
-		if allowed && !unallowed {
+		if allowed {
 			items = append(items, item{norm: norm, chapters: chs, allowed: true, reason: reason})
 		} else {
 			items = append(items, item{norm: norm, chapters: chs})

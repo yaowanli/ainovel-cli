@@ -95,7 +95,20 @@ func completeWithBookCheck(st *store.Store, progress *domain.Progress) (bool, er
 	if err := st.Progress.MarkComplete(); err != nil {
 		return false, fmt.Errorf("mark book complete: %w: %w", errs.ErrStoreWrite, err)
 	}
+	// 完结是验收终点：清空返工期残留的 RepairBrief，避免下一本书或 reopen
+	// 误读到已解决的旧简报（current_chapter 的钳制在 MarkComplete 内完成）。
+	if err := st.RepairBriefs.ClearAll(); err != nil {
+		slog.Warn("清理完结后 RepairBrief 失败", "module", "tools", "err", err)
+	}
 	return true, nil
+}
+
+// duplicateFindingRules 是跨章重复类 finding。一对重复章只指定一个 owner 去改：
+// 优先改章号更大的那一章（保留更早建立的正文），避免两章同时入队互相返工。
+var duplicateFindingRules = map[string]bool{
+	"duplicate_paragraph":      true,
+	"near_duplicate_paragraph": true,
+	"duplicate_sentence":       true,
 }
 
 // enqueueBookCheckRepairs 把 blocking findings 按章聚合成 RepairBrief 并入队。
@@ -113,20 +126,8 @@ func enqueueBookCheckRepairs(st *store.Store, report *domain.BookCheckReport, pr
 		if !f.Blocking() {
 			continue
 		}
-		chs := f.Chapters
-		if len(chs) == 0 {
-			// 章数不一致等无章号 finding：落到末章，保证队列非空。
-			chs = []int{lastChapter}
-		}
+		chs := assignedRepairChapters(f, completed, lastChapter)
 		for _, ch := range chs {
-			if _, ok := completed[ch]; !ok {
-				// 未完成章（例如契约中的未来章）不能进入 PendingRewrites。
-				if lastChapter > 0 {
-					ch = lastChapter
-				} else {
-					continue
-				}
-			}
 			byChapter[ch] = append(byChapter[ch], f)
 		}
 	}
@@ -141,33 +142,7 @@ func enqueueBookCheckRepairs(st *store.Store, report *domain.BookCheckReport, pr
 	now := time.Now().Format(time.RFC3339)
 	cfg := bookcheck.DefaultConfig()
 	for _, ch := range chapters {
-		fs := byChapter[ch]
-		kind := domain.RepairRewrite
-		for _, f := range fs {
-			if f.RepairKind == domain.RepairCompress {
-				kind = domain.RepairCompress
-				break
-			}
-			if f.RepairKind != "" {
-				kind = f.RepairKind
-			}
-		}
-		var reasons, rules []string
-		for _, f := range fs {
-			reasons = append(reasons, fmt.Sprintf("[%s] %s", f.Rule, f.Message))
-			rules = append(rules, f.Rule)
-		}
-		brief := domain.RepairBrief{
-			ID:        fmt.Sprintf("bookcheck-%s-ch%02d", time.Now().Format("20060102T150405"), ch),
-			Kind:      kind,
-			Chapters:  []int{ch},
-			Reason:    strings.Join(reasons, "；"),
-			Findings:  rules,
-			CreatedAt: now,
-		}
-		if kind == domain.RepairCompress {
-			brief.TargetWords = cfg.MaxNonFullWords
-		}
+		brief := buildRepairBrief(ch, byChapter[ch], now, cfg)
 		if err := st.RepairBriefs.Put(brief); err != nil {
 			return fmt.Errorf("save repair brief: %w: %w", errs.ErrStoreWrite, err)
 		}
@@ -185,14 +160,67 @@ func enqueueBookCheckRepairs(st *store.Store, report *domain.BookCheckReport, pr
 	if err := st.Progress.SetPendingRewrites(queue, reason); err != nil {
 		return fmt.Errorf("set pending rewrites: %w: %w", errs.ErrStoreWrite, err)
 	}
+	// 清理不再出现在队列中的过期 brief（历史遗留的已解决章节不能继续挂载）。
+	if err := st.RepairBriefs.Prune(queue); err != nil {
+		return fmt.Errorf("prune repair briefs: %w: %w", errs.ErrStoreWrite, err)
+	}
 	if err := st.Progress.SetFlow(domain.FlowRewriting); err != nil {
 		return fmt.Errorf("set flow rewriting: %w: %w", errs.ErrStoreWrite, err)
 	}
 	return nil
 }
 
+// assignedRepairChapters 决定一条 finding 应该指派给哪些已完成章节返工。
+//   - 跨章重复：只指派章号最大的一个 owner，其余章作为 RepairDetail 的对端信息；
+//   - 无章号（如 chapter_count）：落到末章，保证队列非空；
+//   - 其他：f.Chapters 中已完成的章节；未完成章映射到末章。
+func assignedRepairChapters(f domain.Finding, completed map[int]struct{}, lastChapter int) []int {
+	if duplicateFindingRules[f.Rule] && len(f.Chapters) > 1 {
+		owner := 0
+		var existing []int
+		for _, ch := range f.Chapters {
+			if _, ok := completed[ch]; !ok {
+				continue
+			}
+			existing = append(existing, ch)
+			if ch > owner {
+				owner = ch
+			}
+		}
+		if owner > 0 {
+			return []int{owner}
+		}
+		if lastChapter > 0 {
+			return []int{lastChapter}
+		}
+		return nil
+	}
+	chs := f.Chapters
+	if len(chs) == 0 {
+		if lastChapter > 0 {
+			return []int{lastChapter}
+		}
+		return nil
+	}
+	var out []int
+	for _, ch := range chs {
+		if _, ok := completed[ch]; !ok {
+			if lastChapter > 0 {
+				ch = lastChapter
+			} else {
+				continue
+			}
+		}
+		if !slices.Contains(out, ch) {
+			out = append(out, ch)
+		}
+	}
+	return out
+}
+
 // enqueueDeferredBookFindings 把提交期不阻塞、需整章返工的结构性 finding
-// （跨章重复、冷开场超长等）转成 RepairBrief + PendingRewrites，供 FlowRewriting 消费。
+// 转成 RepairBrief + PendingRewrites，供 FlowRewriting 消费。
+// 目前跨章重复已统一延后到完结门禁，此入口保留给未来需要增量延后的规则。
 func enqueueDeferredBookFindings(st *store.Store, summary *bookcheck.Summary, progress *domain.Progress) error {
 	if summary == nil || progress == nil || len(progress.CompletedChapters) == 0 {
 		return nil
@@ -201,15 +229,13 @@ func enqueueDeferredBookFindings(st *store.Store, summary *bookcheck.Summary, pr
 	for _, ch := range progress.CompletedChapters {
 		completed[ch] = struct{}{}
 	}
+	lastChapter := progress.LatestCompleted()
 	byChapter := make(map[int][]domain.Finding)
 	for _, f := range summary.Findings {
 		if !f.Blocking() || !commitDeferredRules[f.Rule] {
 			continue
 		}
-		for _, ch := range f.Chapters {
-			if _, ok := completed[ch]; !ok {
-				continue
-			}
+		for _, ch := range assignedRepairChapters(f, completed, lastChapter) {
 			byChapter[ch] = append(byChapter[ch], f)
 		}
 	}
@@ -238,6 +264,9 @@ func enqueueDeferredBookFindings(st *store.Store, summary *bookcheck.Summary, pr
 	if err := st.Progress.SetPendingRewrites(queue, reason); err != nil {
 		return fmt.Errorf("set pending rewrites: %w: %w", errs.ErrStoreWrite, err)
 	}
+	if err := st.RepairBriefs.Prune(queue); err != nil {
+		return fmt.Errorf("prune repair briefs: %w: %w", errs.ErrStoreWrite, err)
+	}
 	if err := st.Progress.SetFlow(domain.FlowRewriting); err != nil {
 		return fmt.Errorf("set flow rewriting: %w: %w", errs.ErrStoreWrite, err)
 	}
@@ -246,6 +275,16 @@ func enqueueDeferredBookFindings(st *store.Store, summary *bookcheck.Summary, pr
 
 // saveRepairBrief 按章节聚合 findings 写入 RepairBrief。
 func saveRepairBrief(st *store.Store, chapter int, findings []domain.Finding, now string) error {
+	brief := buildRepairBrief(chapter, findings, now, bookcheck.DefaultConfig())
+	if err := st.RepairBriefs.Put(brief); err != nil {
+		return fmt.Errorf("save repair brief: %w: %w", errs.ErrStoreWrite, err)
+	}
+	return nil
+}
+
+// buildRepairBrief 把一组 findings 转成 Writer 可定点执行的返工简报：
+// Reason 里带重复句原文与对端章号，Details 里给出结构化证据与建议修改章节。
+func buildRepairBrief(chapter int, findings []domain.Finding, now string, cfg bookcheck.Config) domain.RepairBrief {
 	kind := domain.RepairRewrite
 	for _, f := range findings {
 		if f.RepairKind == domain.RepairCompress {
@@ -257,9 +296,24 @@ func saveRepairBrief(st *store.Store, chapter int, findings []domain.Finding, no
 		}
 	}
 	var reasons, rules []string
+	var details []domain.RepairDetail
 	for _, f := range findings {
-		reasons = append(reasons, fmt.Sprintf("[%s] %s", f.Rule, f.Message))
 		rules = append(rules, f.Rule)
+		others := make([]int, 0, len(f.Chapters))
+		for _, ch := range f.Chapters {
+			if ch != chapter {
+				others = append(others, ch)
+			}
+		}
+		sort.Ints(others)
+		desc := fmt.Sprintf("[%s] %s", f.Rule, f.Message)
+		detail := domain.RepairDetail{Rule: f.Rule, Evidence: f.Evidence, Message: f.Message, OtherChapters: others}
+		if len(others) > 0 && duplicateFindingRules[f.Rule] {
+			desc += fmt.Sprintf("；对端第 %s 章；证据：%s", joinChapterList(others), f.Evidence)
+			detail.Suggested = fmt.Sprintf("只修改本章（第 %d 章），保留第 %s 章原文；证据：%s", chapter, joinChapterList(others), f.Evidence)
+		}
+		reasons = append(reasons, desc)
+		details = append(details, detail)
 	}
 	brief := domain.RepairBrief{
 		ID:        fmt.Sprintf("bookcheck-%s-ch%02d", time.Now().Format("20060102T150405"), chapter),
@@ -267,15 +321,21 @@ func saveRepairBrief(st *store.Store, chapter int, findings []domain.Finding, no
 		Chapters:  []int{chapter},
 		Reason:    strings.Join(reasons, "；"),
 		Findings:  rules,
+		Details:   details,
 		CreatedAt: now,
 	}
 	if kind == domain.RepairCompress {
-		brief.TargetWords = bookcheck.DefaultConfig().MaxNonFullWords
+		brief.TargetWords = cfg.MaxNonFullWords
 	}
-	if err := st.RepairBriefs.Put(brief); err != nil {
-		return fmt.Errorf("save repair brief: %w: %w", errs.ErrStoreWrite, err)
+	return brief
+}
+
+func joinChapterList(chs []int) string {
+	parts := make([]string, len(chs))
+	for i, ch := range chs {
+		parts[i] = fmt.Sprintf("%d", ch)
 	}
-	return nil
+	return strings.Join(parts, "、")
 }
 
 // hasDeferredBlocking 判断摘要里是否存在提交期延后处理的结构性阻塞项。

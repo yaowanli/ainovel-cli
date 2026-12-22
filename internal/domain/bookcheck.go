@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -66,6 +67,13 @@ type BookContract struct {
 	HardFacts     []HardFact       `json:"hard_facts,omitempty"`
 	Forbidden     []string         `json:"forbidden,omitempty"`
 	AllowRepeats  []RepeatAllow    `json:"allow_repeats,omitempty"`
+	// AllowedLatinTerms 是本书允许出现的拉丁字母术语（缩写/品牌/代码标识符）。
+	// 命中这些词的 non_cjk_fragments 不再告警，避免技术/职场题材被合法缩写淹没。
+	AllowedLatinTerms []string `json:"allowed_latin_terms,omitempty"`
+	// ClimaxChapter 是全书高潮章号；ClimaxChoice/ClimaxCost 描述高潮章的明确选择与代价。
+	ClimaxChapter int    `json:"climax_chapter,omitempty"`
+	ClimaxChoice  string `json:"climax_choice,omitempty"`
+	ClimaxCost    string `json:"climax_cost,omitempty"`
 }
 
 // ContractBeat 是一章必须兑现的关键情节。
@@ -87,6 +95,11 @@ type ContractScene struct {
 	POV          string    `json:"pov,omitempty"`
 	Summary      string    `json:"summary"`
 	Mode         SceneMode `json:"mode,omitempty"`
+	// 戏剧性要素（可选）：目标 / 阻碍 / 转折 / 代价。用于编辑层 dramaturgy review。
+	Goal     string `json:"goal,omitempty"`
+	Obstacle string `json:"obstacle,omitempty"`
+	Turn     string `json:"turn,omitempty"`
+	Stakes   string `json:"stakes,omitempty"`
 }
 
 // EffectiveMode 返回规范化后的场景模式。
@@ -119,7 +132,13 @@ type HardFact struct {
 type RepeatAllow struct {
 	Chapters []int  `json:"chapters"`
 	Text     string `json:"text,omitempty"`
-	Reason   string `json:"reason"`
+	// Exact=true 时要求规范化后完全相等；否则只允许重复文本包含 Text（短语级）。
+	Exact bool `json:"exact,omitempty"`
+	// Pattern 是正则表达式白名单（对原文片段匹配），与 Text 二选一或并用。
+	Pattern string `json:"pattern,omitempty"`
+	// MaxOccurrences 限制同一对章最多允许的重复次数；0 表示不限制（仍应写清楚 reason）。
+	MaxOccurrences int    `json:"max_occurrences,omitempty"`
+	Reason         string `json:"reason"`
 }
 
 // BookContractKey 是 contract 的稳定身份（用于指纹与日志）。
@@ -219,6 +238,23 @@ func (c *BookContract) Validate(outlineChapters int) error {
 		if strings.TrimSpace(allow.Reason) == "" {
 			return fmt.Errorf("allow_repeats[%d] 必须写 reason", i)
 		}
+		if strings.TrimSpace(allow.Text) == "" && strings.TrimSpace(allow.Pattern) == "" {
+			return fmt.Errorf("allow_repeats[%d] 必须写 text 或 pattern（禁止仅凭章号放行全部重复）", i)
+		}
+		if allow.MaxOccurrences < 0 {
+			return fmt.Errorf("allow_repeats[%d].max_occurrences 不能为负", i)
+		}
+		if strings.TrimSpace(allow.Pattern) != "" {
+			if _, err := regexp.Compile(allow.Pattern); err != nil {
+				return fmt.Errorf("allow_repeats[%d].pattern 非法：%v", i, err)
+			}
+		}
+	}
+	if c.ClimaxChapter < 0 {
+		return fmt.Errorf("climax_chapter 不能为负")
+	}
+	if c.ClimaxChapter > 0 && outlineChapters > 0 && c.ClimaxChapter > outlineChapters {
+		return fmt.Errorf("climax_chapter=%d 超出大纲章数 %d", c.ClimaxChapter, outlineChapters)
 	}
 	return nil
 }
@@ -298,15 +334,25 @@ func (r *BookCheckReport) BlockingFindings() []Finding {
 
 // RepairBrief 是给 Writer 的结构化返工简报，按章挂载。
 type RepairBrief struct {
-	ID          string     `json:"id"`
-	Kind        RepairKind `json:"kind"`
-	Chapters    []int      `json:"chapters"`
-	TargetWords int        `json:"target_words,omitempty"`
-	Keep        []string   `json:"keep,omitempty"`
-	Remove      []string   `json:"remove,omitempty"`
-	Reason      string     `json:"reason"`
-	Findings    []string   `json:"findings,omitempty"`
-	CreatedAt   string     `json:"created_at"`
+	ID          string         `json:"id"`
+	Kind        RepairKind     `json:"kind"`
+	Chapters    []int          `json:"chapters"`
+	TargetWords int            `json:"target_words,omitempty"`
+	Keep        []string       `json:"keep,omitempty"`
+	Remove      []string       `json:"remove,omitempty"`
+	Reason      string         `json:"reason"`
+	Findings    []string       `json:"findings,omitempty"`
+	Details     []RepairDetail `json:"details,omitempty"`
+	CreatedAt   string         `json:"created_at"`
+}
+
+// RepairDetail 是一条可执行的返工证据：重复句原文、对端章号、建议修改章节。
+type RepairDetail struct {
+	Rule          string `json:"rule"`
+	Evidence      string `json:"evidence,omitempty"`
+	OtherChapters []int  `json:"other_chapters,omitempty"`
+	Suggested     string `json:"suggested,omitempty"`
+	Message       string `json:"message,omitempty"`
 }
 
 // LedgerEntry 是类型化事实账本的一行，由 state_changes 确定性投影而来。
@@ -324,4 +370,34 @@ type LedgerEntry struct {
 // LedgerKey 是 append-only 去重键。
 func (e LedgerEntry) LedgerKey() string {
 	return fmt.Sprintf("%d|%s|%s|%s|%s", e.Chapter, e.Entity, e.Field, e.Raw, e.Kind)
+}
+
+// DramaturgyReview 是 Editor 在全局审阅阶段产出的戏剧性报告。
+// 它只用于编辑判断与回归对比，不参与提交/完结阻断。
+type DramaturgyReview struct {
+	Scope      string                   `json:"scope"` // global / arc
+	Chapter    int                      `json:"chapter,omitempty"`
+	Verdict    string                   `json:"verdict"` // pass / warning / fail
+	Summary    string                   `json:"summary"`
+	Scenes     []DramaturgySceneReview  `json:"scenes,omitempty"`
+	Climax     *DramaturgyClimaxReview  `json:"climax,omitempty"`
+	ReviewedAt string                   `json:"reviewed_at,omitempty"`
+}
+
+// DramaturgySceneReview 是对单个契约场景的戏剧性评价。
+type DramaturgySceneReview struct {
+	SceneID    string `json:"scene_id"`
+	Verdict    string `json:"verdict"` // pass / warning / fail
+	Evidence   string `json:"evidence"`
+	Suggestion string `json:"suggestion,omitempty"`
+}
+
+// DramaturgyClimaxReview 检查高潮章是否有明确的选择与代价。
+type DramaturgyClimaxReview struct {
+	Chapter       int    `json:"chapter"`
+	ChoicePresent bool   `json:"choice_present"`
+	CostPresent   bool   `json:"cost_present"`
+	Verdict       string `json:"verdict"`
+	Evidence      string `json:"evidence"`
+	Suggestion    string `json:"suggestion,omitempty"`
 }

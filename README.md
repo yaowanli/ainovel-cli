@@ -238,6 +238,40 @@ ainovel-cli --headless
 
 `--prompt` 与 `--prompt-file` 只能在 Headless 模式下使用，且不能同时指定。模型流式输出写入 stdout，运行事件写入 stderr，完整运行日志保存在作品目录的 `logs/headless.log`。
 
+### 离线验收与导出
+
+不启动引擎即可对已完成的书稿做书级验收（`meta/bookcheck.md`）或按范围导出，适合 CI 与 headless 完结后的收尾：
+
+```bash
+# 只验书：有阻塞项时退出码非 0；--dir 可省略（使用配置中的 output 目录）
+ainovel-cli --verify --dir workspace/ai-layoff-v2/output/novel
+
+# 导出指定章节到指定路径；目标已存在需 --overwrite，验收有阻塞时需 --force
+ainovel-cli --export out/novel.txt --dir workspace/ai-layoff-v2/output/novel \
+  --from 1 --to 10 --overwrite --force
+
+# 验收并导出
+ainovel-cli --verify --export out/novel.txt --overwrite --dir workspace/ai-layoff-v2/output/novel
+```
+
+跨章重复、硬事实冲突、高潮/场景戏剧性检查只在全书验收阶段统一扫描；单章提交不因跨章重复提前返工。重复类问题一对章节只指派一个 owner 返工，`RepairBrief.details` 会给出重复句原文、对端章号与建议修改章节。
+
+### 整本重写 / 版本分支
+
+`fork` 保留旧版里程碑（不改动源目录的正文、进度与契约），在新目录建立版本工作区，用于按新 outline 从头重写：
+
+```bash
+# 自动生成 v2；继承 meta/book.json、user_rules、contract.json（校验策略），
+# 写入 meta/book_version.json 记录旧版章节数/字数/阶段；新版不复制章节与进度
+ainovel-cli fork workspace/ai-layoff/output/novel workspace/ai-layoff-v2/output/novel \
+  --outline workspace/ai-layoff-v2/prompt.md
+
+# 在新目录里用同一套 headless 流程开启重写
+ainovel-cli --headless --dir workspace/ai-layoff-v2/output/novel --prompt-file workspace/ai-layoff-v2/prompt.md
+```
+
+新版本沿用相同的验收与导出流程：`--verify` / `--export` 直接指向新目录即可。
+
 ### Docker
 
 Docker 镜像适合在服务器/NAS 上运行 headless 长任务，也可以用 `-it` 进入 TUI。配置和作品目录建议挂载到宿主机：

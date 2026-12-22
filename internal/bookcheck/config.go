@@ -12,6 +12,9 @@ type Config struct {
 	NearDupJaccard float64
 	// MaxNonFullWords 只拥有 cold_open/reference 场景的章节字数上限。
 	MaxNonFullWords int
+	// SkipCrossChapterDuplicates 在单章增量检查（commit 期）跳过跨章重复，
+	// 把这些需要整书视角的检查统一延迟到完结/验收阶段一次批量扫描。
+	SkipCrossChapterDuplicates bool
 }
 
 // DefaultConfig 返回产品默认阈值。

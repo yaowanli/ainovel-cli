@@ -12,6 +12,8 @@ const (
 	bookCheckMDPath  = "meta/bookcheck.md"
 	repairBriefsPath = "meta/repair_briefs.json"
 	ledgerPath       = "meta/ledger.jsonl"
+	dramaturgyPath   = "meta/dramaturgy.json"
+	dramaturgyMDPath = "meta/dramaturgy.md"
 )
 
 // ContractStore 管理书级契约 meta/contract.json。
@@ -69,6 +71,33 @@ func (s *BookCheckStore) Save(r domain.BookCheckReport, markdown string) error {
 	})
 }
 
+// SaveDramaturgy 保存 Editor 的戏剧性报告（只作编辑层报告，不参与门禁）。
+func (s *BookCheckStore) SaveDramaturgy(r domain.DramaturgyReview, markdown string) error {
+	return s.io.WithWriteLock(func() error {
+		if err := s.io.WriteJSONUnlocked(dramaturgyPath, r); err != nil {
+			return err
+		}
+		if markdown != "" {
+			if err := s.io.WriteMarkdownUnlocked(dramaturgyMDPath, markdown); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// LoadDramaturgy 读取最近一次戏剧性报告；不存在返回 nil。
+func (s *BookCheckStore) LoadDramaturgy() (*domain.DramaturgyReview, error) {
+	var r domain.DramaturgyReview
+	if err := s.io.ReadJSON(dramaturgyPath, &r); err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &r, nil
+}
+
 // RepairBriefStore 管理按章挂载的结构化返工简报 meta/repair_briefs.json。
 type RepairBriefStore struct {
 	io *IO
@@ -117,6 +146,38 @@ func (s *RepairBriefStore) Put(brief domain.RepairBrief) error {
 			if ch > 0 {
 				briefs[ch] = brief
 			}
+		}
+		return s.io.WriteJSONUnlocked(repairBriefsPath, briefs)
+	})
+}
+
+// ClearAll 清空全部章节简报（完结、导出或重新开始验收时使用）。
+func (s *RepairBriefStore) ClearAll() error {
+	return s.io.WithWriteLock(func() error {
+		return s.io.WriteJSONUnlocked(repairBriefsPath, map[int]domain.RepairBrief{})
+	})
+}
+
+// Prune 只保留 keep 中列出的章节简报，清理已不在返工队列里的过期条目。
+func (s *RepairBriefStore) Prune(keep []int) error {
+	allowed := make(map[int]struct{}, len(keep))
+	for _, ch := range keep {
+		allowed[ch] = struct{}{}
+	}
+	return s.io.WithWriteLock(func() error {
+		briefs, err := s.loadUnlocked()
+		if err != nil {
+			return err
+		}
+		changed := false
+		for ch := range briefs {
+			if _, ok := allowed[ch]; !ok {
+				delete(briefs, ch)
+				changed = true
+			}
+		}
+		if !changed {
+			return nil
 		}
 		return s.io.WriteJSONUnlocked(repairBriefsPath, briefs)
 	})

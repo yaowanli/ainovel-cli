@@ -225,6 +225,13 @@ func (s *ProgressStore) MarkComplete() error {
 		}
 		p.Phase = domain.PhaseComplete
 		p.ReopenedFromComplete = false
+		p.PendingRewrites = nil
+		p.RewriteReason = ""
+		// 完结后不存在“下一章”：把 current_chapter 钳制到最后一章，
+		// 避免 10 章完本书在进度里显示 current_chapter=11。
+		if last := p.LatestCompleted(); p.CurrentChapter > last {
+			p.CurrentChapter = last
+		}
 		return s.saveUnlocked(p)
 	})
 }
