@@ -812,6 +812,39 @@ func TestSaveFoundationVolumeEndRequiresReason(t *testing.T) {
 	}
 }
 
+func TestSaveFoundationWritingContractRevisionRequiresReason(t *testing.T) {
+	s := newBookGateStore(t, 2)
+	tool := NewSaveFoundationTool(s)
+	contract := map[string]any{
+		"version": 1, "total_chapters": 2,
+		"beats": []any{},
+	}
+	baseArgs := func(reason string) json.RawMessage {
+		args, _ := json.Marshal(map[string]any{
+			"type": "contract", "content": contract, "reason": reason,
+		})
+		return args
+	}
+	if _, err := tool.Execute(context.Background(), baseArgs("")); err == nil || !strings.Contains(err.Error(), "reason") {
+		t.Fatalf("writing contract revision must require reason, got %v", err)
+	}
+	out, err := tool.Execute(context.Background(), baseArgs("大纲修订后同步契约"))
+	if err != nil {
+		t.Fatalf("writing contract revision with reason should pass: %v", err)
+	}
+	var result map[string]any
+	if err := json.Unmarshal(out, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result["contract_revised"] != true {
+		t.Fatalf("expected contract_revised=true, got %#v", result)
+	}
+	saved, err := s.Contract.Load()
+	if err != nil || saved == nil || saved.TotalChapters != 2 {
+		t.Fatalf("contract not persisted: %+v err=%v", saved, err)
+	}
+}
+
 func TestSaveFoundationCompleteBookRejectsWithPendingRewrites(t *testing.T) {
 	s := completeBookSetup(t)
 	if err := s.Progress.MarkChapterComplete(2, 3000, "", ""); err != nil {

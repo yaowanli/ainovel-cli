@@ -107,6 +107,62 @@ func TestCommitLastChapterRequiresFinalReviewBeforeCompletion(t *testing.T) {
 	}
 }
 
+// TestNonRepairableBookCheckFindingsDoNotQueueWriterRewrites 验证 contract/outline
+// 级别的阻塞项不会被映射到末章反复重写：它们只留在报告里，交由 Architect/用户修订。
+func TestNonRepairableBookCheckFindingsDoNotQueueWriterRewrites(t *testing.T) {
+	s := newBookGateStore(t, 2)
+	contents := map[int]string{
+		1: "第1章\n\n深夜的街道很安静，他沿着河岸慢慢走回公寓。",
+		2: "第2章\n\n清晨的码头人来人往，他把旧信交到掌柜手里。",
+	}
+	for ch := 1; ch <= 2; ch++ {
+		if err := s.Drafts.SaveFinalChapter(ch, contents[ch]); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Progress.MarkChapterComplete(ch, 100, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Contract.Save(domain.BookContract{
+		Version: domain.BookContractVersion, TotalChapters: 99,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	progress, err := s.Progress.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed, err := completeWithBookCheck(s, progress)
+	if err != nil {
+		t.Fatalf("completeWithBookCheck should surface non-repairable findings without error: %v", err)
+	}
+	if completed {
+		t.Fatal("book with contract_invalid must not complete")
+	}
+	latest, err := s.Progress.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest.Flow == domain.FlowRewriting || len(latest.PendingRewrites) != 0 {
+		t.Fatalf("outline-level findings must not enqueue writer rewrites, got flow=%s pending=%v",
+			latest.Flow, latest.PendingRewrites)
+	}
+	report, err := s.BookCheck.Load()
+	if err != nil || report == nil {
+		t.Fatalf("expected persisted bookcheck report: %+v err=%v", report, err)
+	}
+	found := false
+	for _, f := range report.Findings {
+		if f.Rule == "contract_invalid" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected contract_invalid finding, got %+v", report.Findings)
+	}
+}
+
 // TestRewriteAfterFinalReviewInvalidatesAcceptance 钉死终审失实作废：
 // 终审判 rewrite 后返工排空时，旧的末章全局审阅必须删除，否则下一次完结算式
 // 会把已过期的 accept 当成新正文的终审凭证。返工后应重新等待 Router 派发终审。

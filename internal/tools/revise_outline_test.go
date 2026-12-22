@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/voocel/ainovel-cli/internal/domain"
@@ -76,6 +77,85 @@ func TestReviseOutlineReplacesFlatTailIdempotently(t *testing.T) {
 	}
 	if cp := s.Checkpoints.LatestByStep(domain.GlobalScope(), "revise_outline"); cp == nil {
 		t.Fatal("revise_outline checkpoint missing")
+	}
+}
+
+func TestReviseOutlineSyncsContractTotalChapters(t *testing.T) {
+	s := store.NewStore(t.TempDir())
+	if err := s.Init(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Progress.Init(3); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Outline.SaveOutline([]domain.OutlineEntry{
+		{Chapter: 1, Title: "一"}, {Chapter: 2, Title: "二"}, {Chapter: 3, Title: "三"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Progress.MarkChapterComplete(1, 100, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Contract.Save(domain.BookContract{
+		Version:       domain.BookContractVersion,
+		TotalChapters: 3,
+		Beats:         []domain.ContractBeat{{ID: "b1", Text: "关键情节", OwnerChapter: 2}},
+		Scenes:        []domain.ContractScene{{ID: "s1", Summary: "场景", OwnerChapter: 2}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	args := json.RawMessage(`{"from_chapter":2,"replacement":[{"title":"新二","core_event":"转折","hook":"继续","scenes":[]}],"reason":"压缩尾段"}`)
+	raw, err := NewReviseOutlineTool(s).Execute(context.Background(), args)
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	var result map[string]any
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result["contract_total_chapters"] != float64(2) {
+		t.Fatalf("expected contract total sync in result, got %#v", result)
+	}
+	contract, err := s.Contract.Load()
+	if err != nil || contract == nil {
+		t.Fatalf("load contract: %+v err=%v", contract, err)
+	}
+	if contract.TotalChapters != 2 {
+		t.Fatalf("contract.total_chapters = %d, want 2", contract.TotalChapters)
+	}
+}
+
+func TestReviseOutlineRejectsContractOwnerOutOfRangeWithGuidance(t *testing.T) {
+	s := store.NewStore(t.TempDir())
+	if err := s.Init(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Progress.Init(3); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Outline.SaveOutline([]domain.OutlineEntry{
+		{Chapter: 1, Title: "一"}, {Chapter: 2, Title: "二"}, {Chapter: 3, Title: "三"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Progress.MarkChapterComplete(1, 100, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Contract.Save(domain.BookContract{
+		Version:       domain.BookContractVersion,
+		TotalChapters: 3,
+		Beats:         []domain.ContractBeat{{ID: "b3", Text: "末章关键情节", OwnerChapter: 3}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	args := json.RawMessage(`{"from_chapter":2,"replacement":[{"title":"新二","core_event":"转折","hook":"继续","scenes":[]}],"reason":"压缩尾段"}`)
+	_, err := NewReviseOutlineTool(s).Execute(context.Background(), args)
+	if err == nil || !strings.Contains(err.Error(), "save_foundation(type=\"contract\"") {
+		t.Fatalf("expected actionable contract sync error, got %v", err)
+	}
+	contract, _ := s.Contract.Load()
+	if contract == nil || contract.TotalChapters != 3 {
+		t.Fatalf("incompatible contract must remain untouched, got %+v", contract)
 	}
 }
 

@@ -11,6 +11,24 @@ import (
 	storepkg "github.com/voocel/ainovel-cli/internal/store"
 )
 
+func TestOfflineVerifyRejectsMissingWorkspace(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "does-not-exist")
+	if _, err := VerifyDir(context.Background(), missing); err == nil {
+		t.Fatal("VerifyDir must reject nonexistent directory")
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatalf("failed verify must not create the directory, stat err=%v", err)
+	}
+
+	empty := t.TempDir()
+	if _, err := VerifyDir(context.Background(), empty); err == nil {
+		t.Fatal("VerifyDir must reject directory without meta/progress.json")
+	}
+	if _, err := os.Stat(filepath.Join(empty, "meta")); !os.IsNotExist(err) {
+		t.Fatalf("failed verify must not create meta dir, stat err=%v", err)
+	}
+}
+
 func TestOfflineVerifyAndExport(t *testing.T) {
 	dir := t.TempDir()
 	storeDir := filepath.Join(dir, "novel")

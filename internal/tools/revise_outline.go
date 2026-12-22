@@ -78,16 +78,24 @@ func (t *ReviseOutlineTool) Execute(_ context.Context, args json.RawMessage) (js
 	if err != nil {
 		return nil, fmt.Errorf("load progress after revise: %w: %w", errs.ErrStoreRead, err)
 	}
+	outline, outlineErr := t.store.Outline.LoadOutline()
+	if outlineErr != nil {
+		return nil, fmt.Errorf("load outlined chapters after revise: %w: %w", errs.ErrStoreRead, outlineErr)
+	}
 	if progress != nil && progress.Layered {
 		artifact = "layered_outline.json"
-		outline, outlineErr := t.store.Outline.LoadOutline()
-		if outlineErr != nil {
-			return nil, fmt.Errorf("load outlined chapters after revise: %w: %w", errs.ErrStoreRead, outlineErr)
-		}
 		result["dynamic_planning"] = true
 		result["outlined_chapters"] = len(outline)
 	} else {
 		result["total_chapters"] = total
+	}
+	// contract 的 total_chapters 跟随大纲同步：只改章数不需要 Architect 额外维护。
+	// 若缩减章节使 beat/scene/ending/climax 的章号越界，则保留旧 contract 并提示
+	// Architect 通过受保护的 contract 修订入口同步 owner，避免下一次提交才失败。
+	if outlineChanged, syncErr := t.syncContractChapterCount(len(outline)); syncErr != nil {
+		return nil, syncErr
+	} else if outlineChanged {
+		result["contract_total_chapters"] = len(outline)
 	}
 	if _, err := t.store.Checkpoints.AppendArtifact(domain.GlobalScope(), "revise_outline", artifact); err != nil {
 		return nil, fmt.Errorf("checkpoint revise_outline: %w: %w", errs.ErrStoreWrite, err)
@@ -97,4 +105,32 @@ func (t *ReviseOutlineTool) Execute(_ context.Context, args json.RawMessage) (js
 	}
 
 	return json.Marshal(result)
+}
+
+// syncContractChapterCount 在大纲章数变化后同步 contract.total_chapters。
+// 返回值表示是否实际更新了 contract。contract 的 owner/结局章号越界时不写入
+// 半成品，而是返回可执行提示：Architect 可立即用 save_foundation(type="contract",
+// reason=..., content=<更新后的完整 contract>) 修正（写作期受保护允许）。
+func (t *ReviseOutlineTool) syncContractChapterCount(outlineChapters int) (bool, error) {
+	if outlineChapters <= 0 {
+		return false, nil
+	}
+	contract, err := t.store.Contract.Load()
+	if err != nil {
+		return false, fmt.Errorf("load contract after revise: %w: %w", errs.ErrStoreRead, err)
+	}
+	if contract == nil || contract.TotalChapters <= 0 || contract.TotalChapters == outlineChapters {
+		return false, nil
+	}
+	updated := *contract
+	updated.TotalChapters = outlineChapters
+	if err := updated.Validate(outlineChapters); err != nil {
+		return false, fmt.Errorf(
+			"大纲已修订为 %d 章，但现有 contract 与新章数不兼容（%v）。请调用 save_foundation(type=\"contract\", reason=..., content=<更新后的完整 BookContract>) 同步 beat/scene/ending/climax 的章号后再继续: %w",
+			outlineChapters, err, errs.ErrToolPrecondition)
+	}
+	if err := t.store.Contract.Save(updated); err != nil {
+		return false, fmt.Errorf("sync contract total_chapters: %w: %w", errs.ErrStoreWrite, err)
+	}
+	return true, nil
 }

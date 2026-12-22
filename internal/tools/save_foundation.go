@@ -24,7 +24,7 @@ func NewSaveFoundationTool(store *store.Store) *SaveFoundationTool {
 
 func (t *SaveFoundationTool) Name() string { return "save_foundation" }
 func (t *SaveFoundationTool) Description() string {
-	return "保存小说基础设定（premise/outline/characters/world_rules/compass 等）。**这是这些设定的持久化入口**：未经工具调用保存的内容不会进入 store，只在消息里输出 Markdown/JSON 等于丢失。type 可选 premise / outline / layered_outline / characters / world_rules / contract / append_volume / update_compass / complete_book。premise 时 content 必须是 Markdown 字符串；其他类型 content 优先直接传 JSON 数组或对象。append_volume 追加新卷（content 为不带卷弧 index 的 VolumeOutline JSON，序号由系统生成；顶层带 \"final\": true 即宣告收官卷——全书在该卷收束，所有章节写完后自动完结，无需再调 complete_book）；update_compass 更新终局方向（content 为 StoryCompass JSON）；complete_book 宣告全书完结（content 传空对象 {}，直接推 Phase=Complete；工具会校验：大纲内章节已全部写完、无返工队列、compass 无未收束 open_threads——确认长线已收束须先 update_compass 清空 open_threads 落盘，想提前收束用 append_volume 的 final 收官卷）。append_volume / complete_book 必须带 reason 参数（一句话判定理由，对照完结判定清单，记入裁定审计）。scale 可选，仅允许 short / mid / long。"
+	return "保存小说基础设定（premise/outline/characters/world_rules/compass 等）。**这是这些设定的持久化入口**：未经工具调用保存的内容不会进入 store，只在消息里输出 Markdown/JSON 等于丢失。type 可选 premise / outline / layered_outline / characters / world_rules / contract / append_volume / update_compass / complete_book。premise 时 content 必须是 Markdown 字符串；其他类型 content 优先直接传 JSON 数组或对象。写作期允许修订 contract（必须带 reason，用于同步大纲修订后的 owner/结局章号；outline 全量覆盖仍禁止）；append_volume 追加新卷（content 为不带卷弧 index 的 VolumeOutline JSON，序号由系统生成；顶层带 \"final\": true 即宣告收官卷——全书在该卷收束，所有章节写完后自动完结，无需再调 complete_book）；update_compass 更新终局方向（content 为 StoryCompass JSON）；complete_book 宣告全书完结（content 传空对象 {}，直接推 Phase=Complete；工具会校验：大纲内章节已全部写完、无返工队列、compass 无未收束 open_threads——确认长线已收束须先 update_compass 清空 open_threads 落盘，想提前收束用 append_volume 的 final 收官卷）。append_volume / complete_book 必须带 reason 参数（一句话判定理由，对照完结判定清单，记入裁定审计）。scale 可选，仅允许 short / mid / long。"
 }
 func (t *SaveFoundationTool) Label() string { return "保存设定" }
 
@@ -39,7 +39,7 @@ func (t *SaveFoundationTool) Schema() map[string]any {
 			"description": "内容。premise 传 Markdown 字符串；其他类型直接传 JSON 数组或对象即可，也兼容传 JSON 字符串。",
 		}).Required(),
 		schema.Property("scale", schema.Enum("规划级别", "short", "mid", "long")),
-		schema.Property("reason", schema.String("卷末判定理由（append_volume / complete_book 时必填）：对照完结判定清单，一句话说明为何续卷、宣告收官或完结")),
+		schema.Property("reason", schema.String("修订/判定理由：append_volume / complete_book 时必填，记录续卷/收官/完结依据；写作期修订 contract 时必填，说明同步契约的依据")),
 	)
 }
 
@@ -73,16 +73,29 @@ func (t *SaveFoundationTool) Execute(_ context.Context, args json.RawMessage) (j
 	if err != nil {
 		return nil, fmt.Errorf("check foundation phase: %w: %w", errs.ErrStoreRead, err)
 	}
-	if (a.Type == "outline" || a.Type == "layered_outline" || a.Type == "contract") && progress != nil {
+	if (a.Type == "outline" || a.Type == "layered_outline") && progress != nil {
 		switch progress.Phase {
 		case domain.PhaseWriting:
 			return nil, fmt.Errorf(
-				"写作阶段禁止使用 %s 全量覆盖大纲/书级契约。请使用 revise_outline 修订未发生章节、expand_next_arc 展开下一骨架弧，或 append_volume 追加新卷: %w",
+				"写作阶段禁止使用 %s 全量覆盖大纲。请使用 revise_outline 修订未发生章节、expand_next_arc 展开下一骨架弧，或 append_volume 追加新卷: %w",
 				a.Type, errs.ErrToolPrecondition)
 		case domain.PhaseComplete:
 			return nil, fmt.Errorf(
-				"全书已完结，禁止使用 %s 全量覆盖大纲/书级契约。请先重开作品，再使用受保护的大纲修订或续写操作: %w",
+				"全书已完结，禁止使用 %s 全量覆盖大纲。请先重开作品，再使用受保护的大纲修订或续写操作: %w",
 				a.Type, errs.ErrToolPrecondition)
+		}
+	}
+	if a.Type == "contract" && progress != nil {
+		switch progress.Phase {
+		case domain.PhaseComplete:
+			return nil, fmt.Errorf(
+				"全书已完结，禁止覆盖书级契约。请先重开作品再修订: %w", errs.ErrToolPrecondition)
+		case domain.PhaseWriting:
+			if strings.TrimSpace(a.Reason) == "" {
+				return nil, fmt.Errorf(
+					"写作期修订 contract 必须带 reason 参数（说明大纲/用户需求变更导致的契约修订依据），防止静默放宽门禁: %w",
+					errs.ErrToolArgs)
+			}
 		}
 	}
 	if a.Scale != "" {
@@ -229,6 +242,9 @@ func (t *SaveFoundationTool) Execute(_ context.Context, args json.RawMessage) (j
 		}
 		if err := t.store.Contract.Save(contract); err != nil {
 			return nil, fmt.Errorf("save contract: %w: %w", errs.ErrStoreWrite, err)
+		}
+		if progress != nil && progress.Phase == domain.PhaseWriting {
+			result["contract_revised"] = true
 		}
 		result["beats"] = len(contract.Beats)
 		result["scenes"] = len(contract.Scenes)

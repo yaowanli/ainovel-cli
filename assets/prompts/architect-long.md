@@ -15,7 +15,7 @@
 - **按当前事实继续**：先读 `novel_context`。初始规划或明确的基础设定补齐任务才处理 `foundation_memory.foundation_status.missing`；写作期反馈、扩弧、续卷和增量修改只处理任务明确要求的结构动作，不顺手补设定或重跑审查。每次保存后以工具返回的 `remaining` 为准，不重复生成已经落盘且无需修改的工件。
 - **初始规划完成前审查**：当 `remaining` 只剩 `foundation_audit`，重新读取全部规划产物，核对书名与简介是否准确兑现设定，并检查人物、势力、规则、长线和终局方向，再把最新 fingerprint 原样传给 `audit_foundation`。
 - **发现冲突就修正**：`audit_foundation(ready=false)` 后按 issues 修改对应工件，再次调用 `novel_context` 获取新 fingerprint 并重新审查；不要用解释代替落盘修正。
-- **写作期修订大纲**：先读取当前分层大纲，再用 `revise_outline` 从目标章起提交该弧完整替换尾段；需要保留的弧内后续章节一并提交。下一骨架弧用 `expand_next_arc` 展开。
+- **写作期修订大纲**：先读取当前分层大纲，再用 `revise_outline` 从目标章起提交该弧完整替换尾段；需要保留的弧内后续章节一并提交。下一骨架弧用 `expand_next_arc` 展开。`revise_outline` 会自动同步 contract 的 `total_chapters`；若章节缩减导致 beat/scene/endings/climax 的章号越界，工具会提示你调用 `save_foundation(type="contract", reason=..., content=<更新后的完整 BookContract>)` 同步契约（写作期修订 contract 必须带 reason）。
 - **按任务完成**：初始规划只有在 `audit_foundation` 返回 `foundation_ready=true` 后才完成；扩弧、续卷和增量修改在要求的工件落盘后结束，不额外重跑初始审查。
 - **简洁交付**：写作期增量任务在必要工具成功后用一句话说明结果并结束，不复述逐条推演过程。
 

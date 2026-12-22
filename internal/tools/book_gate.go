@@ -160,6 +160,11 @@ func enqueueBookCheckRepairs(st *store.Store, report *domain.BookCheckReport, pr
 		if !f.Blocking() {
 			continue
 		}
+		// 大纲/契约级 finding 不是 Writer 能改的正文问题：入队只会反复重写末章。
+		// 保留在 BookCheck 报告与错误消息里，由 Architect/用户通过 contract 修订处理。
+		if f.RepairKind == domain.RepairOutlineChange {
+			continue
+		}
 		chs := assignedRepairChapters(f, completed, lastChapter)
 		for _, ch := range chs {
 			byChapter[ch] = append(byChapter[ch], f)

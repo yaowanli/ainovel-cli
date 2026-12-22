@@ -370,24 +370,34 @@ func extractNumberTokens(sentence, dim string) []factToken {
 		}
 		out = append(out, factToken{raw: raw, value: num * unitMultiplier(unit)})
 	}
-	for _, m := range tokenUnitRe.FindAllStringSubmatch(sentence, -1) {
-		unit := m[2]
+	for _, loc := range tokenUnitRe.FindAllStringSubmatchIndex(sentence, -1) {
+		// loc：[fullStart, fullEnd, numStart, numEnd, unitStart, unitEnd]
+		if len(loc) < 6 || loc[2] < 0 || loc[3] < 0 {
+			continue
+		}
+		numRaw := sentence[loc[2]:loc[3]]
+		unit := ""
+		if loc[4] >= 0 && loc[5] >= 0 {
+			unit = sentence[loc[4]:loc[5]]
+		}
 		if unit == "" && dim != "" {
 			// 裸数字粒度太粗（可能是年份、编号、章节号），不作为该维度证据。
 			continue
 		}
-		n, err := strconv.ParseFloat(m[1], 64)
+		n, err := strconv.ParseFloat(numRaw, 64)
 		if err != nil {
 			continue
 		}
-		// 近似修饰：三十五岁多 / 30 余人。
-		after := sentence[len(m[0]):]
+		// 近似修饰：三十五岁多 / 30 余人。必须按匹配结束位置取后缀，
+		// 不能用 len(match) 从字符串开头切（匹配不在句首时会错位）。
+		after := sentence[loc[1]:]
 		if strings.HasPrefix(after, "多") || strings.HasPrefix(after, "余") || strings.HasPrefix(after, "左右") {
 			continue
 		}
-		add(n, unit, m[0])
+		add(n, unit, sentence[loc[0]:loc[1]])
 	}
-	for _, m := range chineseNumRe.FindAllString(sentence, -1) {
+	for _, loc := range chineseNumRe.FindAllStringIndex(sentence, -1) {
+		m := sentence[loc[0]:loc[1]]
 		unit := trailingUnit(m)
 		core := strings.TrimSuffix(m, unit)
 		if unit == "" {
@@ -400,12 +410,9 @@ func extractNumberTokens(sentence, dim string) []factToken {
 		if !ok {
 			continue
 		}
-		idx := strings.Index(sentence, m)
-		if idx >= 0 {
-			after := sentence[idx+len(m):]
-			if strings.HasPrefix(after, "多") || strings.HasPrefix(after, "余") || strings.HasPrefix(after, "左右") {
-				continue
-			}
+		after := sentence[loc[1]:]
+		if strings.HasPrefix(after, "多") || strings.HasPrefix(after, "余") || strings.HasPrefix(after, "左右") {
+			continue
 		}
 		add(n, unit, m)
 	}

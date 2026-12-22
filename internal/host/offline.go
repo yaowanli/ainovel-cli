@@ -3,6 +3,8 @@ package host
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/voocel/ainovel-cli/internal/host/exp"
@@ -29,8 +31,25 @@ func ExportDir(ctx context.Context, dir string, opts exp.Options) (*exp.Result, 
 }
 
 func offlineHost(dir string) (*Host, error) {
-	if strings.TrimSpace(dir) == "" {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
 		return nil, fmt.Errorf("未指定书目录（可用 --dir 指定，或确认配置中的 output 目录）")
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("书目录不存在：%s", dir)
+		}
+		return nil, fmt.Errorf("无法访问书目录 %s：%w", dir, err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("书目录不是目录：%s", dir)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "meta", "progress.json")); err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("不是有效的书工作区（缺少 meta/progress.json）：%s", dir)
+		}
+		return nil, fmt.Errorf("无法读取工作区进度文件：%w", err)
 	}
 	return &Host{store: storepkg.NewStore(dir)}, nil
 }

@@ -40,6 +40,30 @@ func TestHardFactConflictButNotEntityPrefix(t *testing.T) {
 	}
 }
 
+func TestHardFactApproximateNumberNotFalseConflict(t *testing.T) {
+	st := setupStore(t, 1, map[int]string{
+		1: "第一章\n\n顾家明今年32岁多，还在加班。顾家明自嘲看着三十岁多的同事。",
+	})
+	if err := st.Contract.Save(domain.BookContract{
+		Version:       domain.BookContractVersion,
+		TotalChapters: 1,
+		HardFacts: []domain.HardFact{
+			{Entity: "顾家明", Field: "年龄", Value: "35", Unit: "岁"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	report, err := CheckBook(st, DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range report.Findings {
+		if f.Rule == "hard_fact_conflict" {
+			t.Fatalf("approximate numbers must not trigger hard_fact_conflict: %+v", f)
+		}
+	}
+}
+
 func TestAllowRepeatsPatternAndMaxOccurrences(t *testing.T) {
 	s1 := "第一句足够长的重复句子内容在这里出现。"
 	s2 := "第二句足够长的重复句子内容在这里出现。"
