@@ -101,7 +101,25 @@ func TestSubmissionFailureHistory(t *testing.T) {
 	if err != nil || len(hist) != 2 {
 		t.Fatalf("history = %+v err=%v", hist, err)
 	}
-	if hist[0].Reason != "存在敏感词" || hist[1].Platform != "某平台" {
+	if hist[0].Note != "存在敏感词" || hist[1].Platform != "某平台" {
 		t.Fatalf("unexpected history: %+v", hist)
+	}
+}
+
+func TestCompareTracksNewAndResolvedRisks(t *testing.T) {
+	prev := &Report{Verdict: "block", Findings: []Finding{
+		{Category: "self_harm", Rule: "suicide_self_harm", Severity: SeverityError, Chapters: []int{1}, Message: "a"},
+		{Category: "advertising", Rule: "phone_number", Severity: SeverityWarning, Chapters: []int{2}, Message: "b"},
+	}}
+	cur := &Report{Verdict: "warning", Findings: []Finding{
+		{Category: "advertising", Rule: "phone_number", Severity: SeverityWarning, Chapters: []int{2}, Message: "b"},
+		{Category: "violence", Rule: "gore_violence", Severity: SeverityError, Chapters: []int{3}, Message: "c"},
+	}}
+	cmp := Compare(prev, cur)
+	if cmp == nil || len(cmp.New) != 1 || len(cmp.Resolved) != 1 || cmp.Unchanged != 1 || cmp.Remaining != 2 {
+		t.Fatalf("unexpected comparison: %+v", cmp)
+	}
+	if cmp.New[0].Rule != "gore_violence" || cmp.Resolved[0].Rule != "suicide_self_harm" {
+		t.Fatalf("unexpected diff rules: %+v", cmp)
 	}
 }

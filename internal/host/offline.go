@@ -22,10 +22,12 @@ func ComplianceDir(ctx context.Context, dir, platform string) (*compliance.Repor
 	if err != nil {
 		return nil, err
 	}
+	prev, _ := compliance.LoadReport(h.store)
 	report, err := compliance.Check(h.store, platform)
 	if err != nil {
 		return nil, err
 	}
+	report.Comparison = compliance.Compare(prev, report)
 	if err := compliance.SaveReport(h.store, report); err != nil {
 		return nil, fmt.Errorf("保存合规报告失败：%w", err)
 	}

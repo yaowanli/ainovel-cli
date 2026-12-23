@@ -54,8 +54,63 @@ type Report struct {
 	Verdict     string                `json:"verdict"` // pass / warning / block
 	Summary     Summary               `json:"summary"`
 	Findings    []Finding             `json:"findings"`
+	Comparison  *Comparison           `json:"comparison,omitempty"`
 	Notes       []string              `json:"notes,omitempty"`
 	Stats       domain.BookCheckStats `json:"stats,omitempty"`
+}
+
+// Comparison 是本次自检/复检相对上一份报告的差异，帮助作者在平台不提供
+// 驳回原因的情况下自行排查：哪些风险是新增的、哪些已经消除、哪些仍然存在。
+type Comparison struct {
+	PreviousVerdict string    `json:"previous_verdict,omitempty"`
+	New             []Finding `json:"new,omitempty"`
+	Resolved        []Finding `json:"resolved,omitempty"`
+	Unchanged       int       `json:"unchanged"`
+	Remaining       int       `json:"remaining"`
+	FirstReport     bool      `json:"first_report,omitempty"`
+}
+
+func findingKey(f Finding) string {
+	chs := make([]string, len(f.Chapters))
+	for i, ch := range f.Chapters {
+		chs[i] = fmt.Sprintf("%d", ch)
+	}
+	sort.Strings(chs)
+	return f.Rule + "|" + strings.Join(chs, ",")
+}
+
+// Compare 返回 cur 相对 prev 的差异；prev 为 nil 时标记为首次报告。
+func Compare(prev, cur *Report) *Comparison {
+	if cur == nil {
+		return nil
+	}
+	if prev == nil {
+		return &Comparison{FirstReport: true, Remaining: len(cur.Findings)}
+	}
+	cmp := &Comparison{PreviousVerdict: prev.Verdict}
+	prevMap := make(map[string]Finding, len(prev.Findings))
+	for _, f := range prev.Findings {
+		prevMap[findingKey(f)] = f
+	}
+	curMap := make(map[string]Finding, len(cur.Findings))
+	for _, f := range cur.Findings {
+		key := findingKey(f)
+		curMap[key] = f
+		if _, ok := prevMap[key]; ok {
+			cmp.Unchanged++
+		} else {
+			cmp.New = append(cmp.New, f)
+		}
+	}
+	for key, f := range prevMap {
+		if _, ok := curMap[key]; !ok {
+			cmp.Resolved = append(cmp.Resolved, f)
+		}
+	}
+	cmp.Remaining = cmp.Unchanged + len(cmp.New)
+	sort.SliceStable(cmp.New, func(i, j int) bool { return cmp.New[i].Rule < cmp.New[j].Rule })
+	sort.SliceStable(cmp.Resolved, func(i, j int) bool { return cmp.Resolved[i].Rule < cmp.Resolved[j].Rule })
+	return cmp
 }
 
 type Summary struct {
@@ -64,11 +119,12 @@ type Summary struct {
 	Infos    int `json:"infos"`
 }
 
-// SubmissionFailure 是一次投稿被平台驳回的记录，供“失败复检”时回看。
+// SubmissionFailure 是一次投稿失败记录。平台通常不告知驳回原因，
+// Reason 是作者自己的猜测/备注（可空），用于后续复检时回忆排查方向。
 type SubmissionFailure struct {
 	Time     string `json:"time"`
 	Platform string `json:"platform,omitempty"`
-	Reason   string `json:"reason"`
+	Note     string `json:"note,omitempty"`
 }
 
 type ruleTerm struct {
@@ -505,7 +561,7 @@ func LoadFailures(st *store.Store) ([]SubmissionFailure, error) {
 	return out, nil
 }
 
-// RecordFailure 记录一次投稿失败（平台 + 驳回原因），供复检时回看。
+// RecordFailure 记录一次投稿失败（平台 + 作者自己的猜测/备注，可空），供复检时回看。
 func RecordFailure(st *store.Store, platform, reason string) ([]SubmissionFailure, error) {
 	if st == nil {
 		return nil, fmt.Errorf("compliance: store is nil")
@@ -517,7 +573,7 @@ func RecordFailure(st *store.Store, platform, reason string) ([]SubmissionFailur
 	history = append(history, SubmissionFailure{
 		Time:     time.Now().Format(time.RFC3339),
 		Platform: strings.TrimSpace(platform),
-		Reason:   strings.TrimSpace(reason),
+		Note:     strings.TrimSpace(reason),
 	})
 	data, err := json.MarshalIndent(history, "", "  ")
 	if err != nil {
@@ -553,6 +609,30 @@ func RenderMarkdown(r *Report) string {
 	}
 	fmt.Fprintf(&b, "- 结论：**%s**（错误 %d / 警告 %d / 提示 %d）\n\n",
 		verdictLabel(r.Verdict), r.Summary.Errors, r.Summary.Warnings, r.Summary.Infos)
+	if cmp := r.Comparison; cmp != nil {
+		if cmp.FirstReport {
+			fmt.Fprintf(&b, "> 复检对比：这是首份自检报告（当前共 %d 项风险）。修改后再次自检/复检可看到新增与已消除项。\n\n", cmp.Remaining)
+		} else {
+			fmt.Fprintf(&b, "## 相对上次自检的变化\n\n")
+			fmt.Fprintf(&b, "- 上次结论：%s → 本次：%s\n", cmp.PreviousVerdict, r.Verdict)
+			fmt.Fprintf(&b, "- 新增 %d 项 · 已消除 %d 项 · 仍存在 %d 项\n", len(cmp.New), len(cmp.Resolved), cmp.Remaining)
+			for _, f := range cmp.New {
+				fmt.Fprintf(&b, "  - [新增][%s] %s", f.Severity, f.Message)
+				if len(f.Chapters) > 0 {
+					fmt.Fprintf(&b, "（第 %d 章）", f.Chapters[0])
+				}
+				b.WriteString("\n")
+			}
+			for _, f := range cmp.Resolved {
+				fmt.Fprintf(&b, "  - [已消除][%s] %s", f.Severity, f.Message)
+				if len(f.Chapters) > 0 {
+					fmt.Fprintf(&b, "（第 %d 章）", f.Chapters[0])
+				}
+				b.WriteString("\n")
+			}
+			b.WriteString("\n")
+		}
+	}
 	for _, note := range r.Notes {
 		fmt.Fprintf(&b, "> %s\n", note)
 	}

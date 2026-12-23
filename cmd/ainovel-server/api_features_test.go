@@ -111,18 +111,27 @@ func TestComplianceRouteCheckAndRecheck(t *testing.T) {
 		Data struct {
 			Markdown string `json:"markdown"`
 			Report   struct {
-				Verdict string `json:"verdict"`
+				Verdict    string `json:"verdict"`
+				Comparison *struct {
+					New       []any `json:"new"`
+					Remaining int   `json:"remaining"`
+				} `json:"comparison"`
 			} `json:"report"`
 			Failures []struct {
-				Reason string `json:"reason"`
+				Platform string `json:"platform"`
+				Note     string `json:"note"`
 			} `json:"failures"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if !out.OK || out.Data.Report.Verdict != "block" || len(out.Data.Failures) != 1 || out.Data.Failures[0].Reason == "" {
+	// 平台不给驳回原因：不填 reason 也必须能复检并记录失败。
+	if !out.OK || out.Data.Report.Verdict != "block" || len(out.Data.Failures) != 1 || out.Data.Failures[0].Platform != "测试平台" {
 		t.Fatalf("unexpected compliance payload: %+v body=%s", out, rec.Body.String())
+	}
+	if out.Data.Report.Comparison == nil || out.Data.Report.Comparison.Remaining == 0 {
+		t.Fatalf("recheck should include comparison, got %+v", out.Data.Report.Comparison)
 	}
 	if !strings.Contains(out.Data.Markdown, "自杀") {
 		t.Fatalf("markdown should mention risky term, got %q", out.Data.Markdown)

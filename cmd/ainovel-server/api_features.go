@@ -320,15 +320,19 @@ func (p *Project) Compliance(action, platform, reason string) (any, error) {
 	action = strings.TrimSpace(action)
 	switch action {
 	case "check", "recheck":
-		if action == "recheck" && strings.TrimSpace(reason) != "" {
+		if action == "recheck" {
+			// 平台通常不告知驳回原因：失败记录只记平台和作者自己的猜测/备注（可空），
+			// 复检重点是对比上一次报告，标出新增/已消除的风险项。
 			if _, err := compliance.RecordFailure(st, platform, reason); err != nil {
 				return nil, err
 			}
 		}
+		prev, _ := compliance.LoadReport(st)
 		report, err := compliance.Check(st, platform)
 		if err != nil {
 			return nil, err
 		}
+		report.Comparison = compliance.Compare(prev, report)
 		if err := compliance.SaveReport(st, report); err != nil {
 			return nil, err
 		}
@@ -338,9 +342,6 @@ func (p *Project) Compliance(action, platform, reason string) (any, error) {
 			"failures": failures,
 		}, nil
 	case "fail":
-		if strings.TrimSpace(reason) == "" {
-			return nil, fmt.Errorf("请填写平台驳回原因")
-		}
 		failures, err := compliance.RecordFailure(st, platform, reason)
 		if err != nil {
 			return nil, err

@@ -691,9 +691,7 @@ $('#t-comp-check').onclick = () => {
 };
 $('#t-comp-recheck').onclick = () => {
   const id = selectedID(); if (!id) return;
-  const p = compliancePayload('recheck');
-  if (!p.reason) { if (!confirm('还没填写驳回原因，仍要直接复检吗？')) return; }
-  toolCall('投稿失败复检', `/api/projects/${id}/compliance`, p);
+  toolCall('投稿失败复检', `/api/projects/${id}/compliance`, compliancePayload('recheck'));
 };
 $('#t-comp-history').onclick = () => {
   const id = selectedID(); if (id) toolCall('失败记录', `/api/projects/${id}/compliance`, { action: 'history' });
