@@ -10,6 +10,7 @@ import (
 
 	"github.com/voocel/ainovel-cli/assets"
 	"github.com/voocel/ainovel-cli/internal/bootstrap"
+	"github.com/voocel/ainovel-cli/internal/compliance"
 	"github.com/voocel/ainovel-cli/internal/entry/bookfork"
 	"github.com/voocel/ainovel-cli/internal/entry/headless"
 	"github.com/voocel/ainovel-cli/internal/entry/startup"
@@ -58,7 +59,7 @@ func main() {
 
 	// 离线验收/导出不需要模型配置与首次引导：只要工作区目录存在即可运行，
 	// 方便 CI 与 headless 脚本直接完成“完结 → verify → export”。
-	if opts.Verify || opts.Export {
+	if opts.Verify || opts.Export || opts.Compliance {
 		dir := opts.Dir
 		if dir == "" {
 			cfg, cfgErr := bootstrap.LoadConfig()
@@ -163,6 +164,8 @@ type cliOptions struct {
 	Dir           string
 	Verify        bool
 	Export        bool
+	Compliance    bool
+	Platform      string
 	ExportPath    string
 	ExportFrom    int
 	ExportTo      int
@@ -208,6 +211,14 @@ func parseCLIOptions(argv []string) (cliOptions, []string, error) {
 			i++
 		case "--verify":
 			opts.Verify = true
+		case "--compliance":
+			opts.Compliance = true
+		case "--platform":
+			if i+1 >= len(argv) {
+				return opts, nil, fmt.Errorf("--platform 缺少值")
+			}
+			opts.Platform = argv[i+1]
+			i++
 		case "--export":
 			opts.Export = true
 			if i+1 < len(argv) && !strings.HasPrefix(argv[i+1], "-") {
@@ -260,20 +271,23 @@ func parseCLIOptions(argv []string) (cliOptions, []string, error) {
 	if opts.Version && (opts.Update || opts.Headless || opts.Prompt != "" || opts.PromptFile != "" || len(args) > 0) {
 		return opts, nil, fmt.Errorf("version 不能与其他启动参数混用")
 	}
-	if opts.Update && (opts.Headless || opts.Prompt != "" || opts.PromptFile != "" || opts.Verify || opts.Export || len(args) > 0) {
+	if opts.Update && (opts.Headless || opts.Prompt != "" || opts.PromptFile != "" || opts.Verify || opts.Export || opts.Compliance || len(args) > 0) {
 		return opts, nil, fmt.Errorf("update 不能与其他启动参数混用")
 	}
-	if opts.Version && (opts.Dir != "" || opts.Verify || opts.Export) {
+	if opts.Version && (opts.Dir != "" || opts.Verify || opts.Export || opts.Compliance) {
 		return opts, nil, fmt.Errorf("version 不能与其他启动参数混用")
 	}
-	if opts.Headless && (opts.Verify || opts.Export) {
-		return opts, nil, fmt.Errorf("--headless 不能与 --verify/--export 混用（headless 完结后会自动验收）")
+	if opts.Headless && (opts.Verify || opts.Export || opts.Compliance) {
+		return opts, nil, fmt.Errorf("--headless 不能与 --verify/--export/--compliance 混用（headless 完结后会自动验收）")
 	}
 	if (opts.ExportFrom > 0 || opts.ExportTo > 0 || opts.Overwrite || opts.ExportForce) && !opts.Export {
 		return opts, nil, fmt.Errorf("--from/--to/--overwrite/--force 只能与 --export 一起使用")
 	}
-	if (opts.Verify || opts.Export) && len(args) > 0 {
-		return opts, nil, fmt.Errorf("--verify/--export 不接受位置参数：%s", strings.Join(args, " "))
+	if opts.Platform != "" && !opts.Compliance {
+		return opts, nil, fmt.Errorf("--platform 只能与 --compliance 一起使用")
+	}
+	if (opts.Verify || opts.Export || opts.Compliance) && len(args) > 0 {
+		return opts, nil, fmt.Errorf("--verify/--export/--compliance 不接受位置参数：%s", strings.Join(args, " "))
 	}
 	return opts, args, nil
 }
@@ -294,6 +308,17 @@ func runOffline(opts cliOptions, dir string) {
 			fmt.Fprintf(os.Stderr, "\n书级验收未通过：%d 项阻塞（报告：%s/meta/bookcheck.md）\n", len(blocking), dir)
 		} else if len(res.Drifted) > 0 {
 			fmt.Fprintf(os.Stderr, "\n提示：检测到外部修订章节 %v，请确认是否已 /sync\n", res.Drifted)
+		}
+	}
+	if opts.Compliance {
+		report, err := host.ComplianceDir(ctx, dir, opts.Platform)
+		if err != nil {
+			die("compliance: %v", err)
+		}
+		fmt.Print(compliance.RenderMarkdown(report))
+		if report.Verdict == "block" {
+			blocked = true
+			fmt.Fprintf(os.Stderr, "\n投稿合规自检未通过：%d 项高风险（报告：%s/meta/compliance.md）\n", report.Summary.Errors, dir)
 		}
 	}
 	if opts.Export {

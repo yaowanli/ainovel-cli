@@ -95,6 +95,7 @@ go build -o ../bin/ainovel-server ./cmd/ainovel-server
 | POST | `/api/projects/{id}/rework` | 逐章返工：`plan/start/status/stop` |
 | POST | `/api/projects/{id}/deai` | AI 味扫描/入队打磨/前后对比 |
 | POST | `/api/projects/{id}/rules` | 规则查看、全稿扫描、时代候选生成/采纳/否决 |
+| POST | `/api/projects/{id}/compliance` | 投稿合规自检 / 失败记录 / 投稿失败复检 |
 | GET | `/api/projects/{id}/diag` | 创作健康度诊断报告 |
 | POST | `/api/projects/{id}/cocreate` | 阶段共创：`pause/chat/resume/cancel` |
 | POST | `/api/projects/{id}/simulate` | 仿写画像 / 风格 skill / 画像导入 |

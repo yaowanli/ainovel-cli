@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/voocel/ainovel-cli/internal/domain"
@@ -63,6 +64,68 @@ func TestFeatureRoutesListChaptersAndDiagnose(t *testing.T) {
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("diag status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestComplianceRouteCheckAndRecheck(t *testing.T) {
+	ws := t.TempDir()
+	reg, err := NewRegistry(ws, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeDir := filepath.Join(ws, "book-c", "output", "novel")
+	st := storepkg.NewStore(storeDir)
+	if err := st.Init(); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Book.Save(domain.BookMetadata{
+		Title: "合规测试", Synopsis: "这是一个长度足够用于合规测试的简介，描述清楚主角的目标、冲突和故事主线，避免简介过短警告。",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Progress.Init(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Progress.UpdatePhase(domain.PhaseWriting); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Drafts.SaveFinalChapter(1, "第一章\n\n他站在桥边，最后选择自杀结束这一切。"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Progress.MarkChapterComplete(1, 100, "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	mux := http.NewServeMux()
+	reg.registerFeatureRoutes(mux)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/projects/book-c/compliance", strings.NewReader(`{"action":"recheck","platform":"测试平台","reason":"存在自残敏感内容"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("compliance status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Markdown string `json:"markdown"`
+			Report   struct {
+				Verdict string `json:"verdict"`
+			} `json:"report"`
+			Failures []struct {
+				Reason string `json:"reason"`
+			} `json:"failures"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !out.OK || out.Data.Report.Verdict != "block" || len(out.Data.Failures) != 1 || out.Data.Failures[0].Reason == "" {
+		t.Fatalf("unexpected compliance payload: %+v body=%s", out, rec.Body.String())
+	}
+	if !strings.Contains(out.Data.Markdown, "自杀") {
+		t.Fatalf("markdown should mention risky term, got %q", out.Data.Markdown)
 	}
 }
 

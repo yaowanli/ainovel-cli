@@ -26,6 +26,14 @@ func TestParseCLIOptionsVerifyAndExport(t *testing.T) {
 	if !opts.Verify || !opts.Export || opts.ExportPath != "" {
 		t.Fatalf("unexpected combined opts: %+v", opts)
 	}
+
+	opts, _, err = parseCLIOptions([]string{"--compliance", "--platform", "晋江", "--dir", "/tmp/book"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !opts.Compliance || opts.Platform != "晋江" || opts.Dir != "/tmp/book" {
+		t.Fatalf("unexpected compliance opts: %+v", opts)
+	}
 }
 
 func TestParseCLIOptionsRejectsMixedOfflineFlags(t *testing.T) {
@@ -36,6 +44,8 @@ func TestParseCLIOptionsRejectsMixedOfflineFlags(t *testing.T) {
 		{"--force"},
 		{"--verify", "extra"},
 		{"--export", "path", "extra"},
+		{"--platform", "xx"},
+		{"--compliance", "extra"},
 	}
 	for _, argv := range bad {
 		if _, _, err := parseCLIOptions(argv); err == nil {

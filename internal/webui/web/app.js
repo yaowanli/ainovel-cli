@@ -678,6 +678,27 @@ $('#t-fork-go').onclick = () => {
   });
 };
 
+// 投稿审核
+function compliancePayload(action) {
+  return {
+    action,
+    platform: $('#t-comp-platform').value.trim(),
+    reason: $('#t-comp-reason').value.trim(),
+  };
+}
+$('#t-comp-check').onclick = () => {
+  const id = selectedID(); if (id) toolCall('投稿合规自检', `/api/projects/${id}/compliance`, compliancePayload('check'));
+};
+$('#t-comp-recheck').onclick = () => {
+  const id = selectedID(); if (!id) return;
+  const p = compliancePayload('recheck');
+  if (!p.reason) { if (!confirm('还没填写驳回原因，仍要直接复检吗？')) return; }
+  toolCall('投稿失败复检', `/api/projects/${id}/compliance`, p);
+};
+$('#t-comp-history').onclick = () => {
+  const id = selectedID(); if (id) toolCall('失败记录', `/api/projects/${id}/compliance`, { action: 'history' });
+};
+
 // 阶段共创
 let coHistory = [];
 $('#t-co-pause').onclick = () => { const id = selectedID(); if (id) toolCall('进入共创', `/api/projects/${id}/cocreate`, { action: 'pause' }); };

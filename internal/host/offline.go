@@ -7,9 +7,30 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/voocel/ainovel-cli/internal/compliance"
 	"github.com/voocel/ainovel-cli/internal/host/exp"
 	storepkg "github.com/voocel/ainovel-cli/internal/store"
 )
+
+// ComplianceDir 是不启动 Engine 的离线投稿合规自检入口，供 CLI --compliance 使用。
+// 只读工作区并落盘 meta/compliance.json / .md。
+func ComplianceDir(ctx context.Context, dir, platform string) (*compliance.Report, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	h, err := offlineHost(dir)
+	if err != nil {
+		return nil, err
+	}
+	report, err := compliance.Check(h.store, platform)
+	if err != nil {
+		return nil, err
+	}
+	if err := compliance.SaveReport(h.store, report); err != nil {
+		return nil, fmt.Errorf("保存合规报告失败：%w", err)
+	}
+	return report, nil
+}
 
 // VerifyDir 是不启动 Engine 的离线书级验收入口，供 CLI --verify 与脚本使用。
 // 只读工作区文件并在 meta/ 下落盘 BookCheck 报告。

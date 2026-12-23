@@ -252,6 +252,9 @@ ainovel-cli --export out/novel.txt --dir workspace/ai-layoff-v2/output/novel \
 
 # 验收并导出
 ainovel-cli --verify --export out/novel.txt --overwrite --dir workspace/ai-layoff-v2/output/novel
+
+# 投稿前平台合规自检（高风险项会阻止通过；报告落盘 meta/compliance.json/.md）
+ainovel-cli --compliance --platform 晋江 --dir workspace/ai-layoff-v2/output/novel
 ```
 
 跨章重复、硬事实冲突、高潮/场景戏剧性检查只在全书验收阶段统一扫描；单章提交不因跨章重复提前返工。重复类问题一对章节只指派一个 owner 返工，`RepairBrief.details` 会给出重复句原文、对端章号与建议修改章节。

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/voocel/ainovel-cli/internal/bootstrap"
+	"github.com/voocel/ainovel-cli/internal/compliance"
 	"github.com/voocel/ainovel-cli/internal/diag"
 	"github.com/voocel/ainovel-cli/internal/entry/bookfork"
 	"github.com/voocel/ainovel-cli/internal/host"
@@ -311,6 +312,49 @@ func (p *Project) Rules(ctx context.Context, action, era, word string) (any, err
 		})
 	default:
 		return nil, fmt.Errorf("未知 rules 动作：%s（支持 list/sweep/era/propose/proposals/adopt/reject）", action)
+	}
+}
+
+func (p *Project) Compliance(action, platform, reason string) (any, error) {
+	st := storepkg.NewStore(p.OutputDir())
+	action = strings.TrimSpace(action)
+	switch action {
+	case "check", "recheck":
+		if action == "recheck" && strings.TrimSpace(reason) != "" {
+			if _, err := compliance.RecordFailure(st, platform, reason); err != nil {
+				return nil, err
+			}
+		}
+		report, err := compliance.Check(st, platform)
+		if err != nil {
+			return nil, err
+		}
+		if err := compliance.SaveReport(st, report); err != nil {
+			return nil, err
+		}
+		failures, _ := compliance.LoadFailures(st)
+		return map[string]any{
+			"report": report, "markdown": compliance.RenderMarkdown(report),
+			"failures": failures,
+		}, nil
+	case "fail":
+		if strings.TrimSpace(reason) == "" {
+			return nil, fmt.Errorf("请填写平台驳回原因")
+		}
+		failures, err := compliance.RecordFailure(st, platform, reason)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"failures": failures}, nil
+	case "history":
+		failures, err := compliance.LoadFailures(st)
+		if err != nil {
+			return nil, err
+		}
+		report, _ := compliance.LoadReport(st)
+		return map[string]any{"failures": failures, "report": report}, nil
+	default:
+		return nil, fmt.Errorf("未知 compliance 动作：%s（支持 check/fail/recheck/history）", action)
 	}
 }
 
@@ -713,6 +757,23 @@ func (r *Registry) registerFeatureRoutes(mux *http.ServeMux) {
 			return
 		}
 		v, err := p.Rules(req.Context(), body.Action, body.Era, body.Word)
+		resp(w, v, err)
+	})
+	mux.HandleFunc("POST /api/projects/{id}/compliance", func(w http.ResponseWriter, req *http.Request) {
+		p, ok := project(w, req)
+		if !ok {
+			return
+		}
+		var body struct {
+			Action   string `json:"action"`
+			Platform string `json:"platform"`
+			Reason   string `json:"reason"`
+		}
+		if err := decodeBody(w, req, &body); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		v, err := p.Compliance(body.Action, body.Platform, body.Reason)
 		resp(w, v, err)
 	})
 	mux.HandleFunc("GET /api/projects/{id}/diag", func(w http.ResponseWriter, req *http.Request) {
