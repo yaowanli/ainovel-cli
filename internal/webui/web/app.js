@@ -129,7 +129,138 @@ function renderList() {
     card.onclick = () => select(p.id);
     box.appendChild(card);
   }
+  const shelf = $('#shelf');
+  if (shelf && shelf.style.display !== 'none') renderShelf();
 }
+
+// ── 书架 ──
+
+const COVER_PALETTES = [
+  ['#1f3b73', '#3b6ea5'], ['#5a2030', '#9c4154'], ['#1f4d3d', '#3f7d63'],
+  ['#4a2f5c', '#7b4f92'], ['#5c3a1e', '#a56534'], ['#273142', '#4f5d76'],
+  ['#4b3b1a', '#8f7330'], ['#203f55', '#3c7891'], ['#5b2638', '#a24b64'],
+];
+
+function coverPalette(id, title) {
+  const s = (id || '') + (title || '');
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return COVER_PALETTES[h % COVER_PALETTES.length];
+}
+
+function shelfStatus(p) {
+  if (p.error) return { text: '异常', cls: 'err', group: 'paused' };
+  if (p.state === 'running') return { text: '创作中', cls: 'running', group: 'running' };
+  if (p.state === 'locked') return { text: holderLabel(p), cls: 'locked', group: 'locked' };
+  if (p.phase === 'complete') return { text: '已完结', cls: 'done', group: 'complete' };
+  if (p.state === 'paused') return { text: '已暂停', cls: 'paused', group: 'paused' };
+  if (p.state === 'done') return { text: '已停止', cls: 'done', group: 'paused' };
+  return { text: '待命', cls: 'idle', group: 'paused' };
+}
+
+function renderShelf() {
+  const grid = $('#shelf-grid');
+  if (!grid) return;
+  const q = ($('#shelf-search').value || '').trim().toLowerCase();
+  const filter = $('#shelf-filter').value || 'all';
+  const sortBy = $('#shelf-sort').value || 'title';
+  let books = [...state.projects.values()].filter((p) => {
+    const st = shelfStatus(p);
+    if (filter !== 'all' && st.group !== filter && !(filter === 'complete' && p.phase === 'complete')) return false;
+    if (q) {
+      const hay = ((p.title || '') + ' ' + (p.id || '') + ' ' + (p.synopsis || '')).toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  books.sort((a, b) => {
+    if (sortBy === 'progress') {
+      const pa = a.total_chapters ? (a.completed || 0) / a.total_chapters : 0;
+      const pb = b.total_chapters ? (b.completed || 0) / b.total_chapters : 0;
+      return pb - pa || (a.title || a.id).localeCompare(b.title || b.id);
+    }
+    if (sortBy === 'id') return a.id.localeCompare(b.id);
+    return (a.title || a.id).localeCompare(b.title || b.id, 'zh-CN');
+  });
+  grid.textContent = '';
+  $('#shelf-empty').style.display = books.length ? 'none' : '';
+  $('#shelf-empty').textContent = state.projects.size ? '没有符合筛选条件的书。' : '书架空空的，先在左侧新建一本书吧。';
+  $('#shelf-count').textContent = `${books.length} / ${state.projects.size} 本`;
+
+  for (const p of books) {
+    const st = shelfStatus(p);
+    const title = p.title || p.id;
+    const pal = coverPalette(p.id, title);
+    const card = el('div', 'book-card' + (p.id === state.selected ? ' sel' : ''));
+    card.dataset.id = p.id;
+    const cover = el('div', 'book-cover');
+    cover.style.background = `linear-gradient(145deg, ${pal[0]}, ${pal[1]})`;
+    cover.appendChild(el('div', 'book-badge', st.text));
+    cover.appendChild(el('div', 'book-title', title));
+    cover.appendChild(el('div', 'book-char', (title || '书').trim().slice(0, 1)));
+    card.appendChild(cover);
+
+    const meta = el('div', 'book-meta');
+    meta.appendChild(el('div', 'book-name', title));
+    const total = p.total_chapters || 0;
+    const done = p.completed || 0;
+    const progressText = total ? `${done} / ${total} 章` : `${done} 章`;
+    meta.appendChild(el('div', 'book-sub', `${st.text} · ${progressText}${p.cost_usd ? ' · $' + p.cost_usd.toFixed(2) : ''}`));
+    meta.appendChild(el('div', 'book-sub', p.id));
+    meta.appendChild(el('div', 'book-syn', p.synopsis || '（暂无简介）'));
+    if (total) {
+      const bar = el('div', 'book-progress');
+      const i = el('i');
+      i.style.width = Math.min(100, Math.round((done / total) * 100)) + '%';
+      bar.appendChild(i);
+      meta.appendChild(bar);
+    }
+    const actions = el('div', 'book-actions');
+    const openBtn = el('button', 'pri', '打开');
+    openBtn.onclick = (e) => { e.stopPropagation(); openFromShelf(p.id, false); };
+    actions.appendChild(openBtn);
+    if (done > 0) {
+      const readBtn = el('button', null, '阅读最新章');
+      readBtn.onclick = (e) => { e.stopPropagation(); openFromShelf(p.id, true); };
+      actions.appendChild(readBtn);
+    }
+    meta.appendChild(actions);
+    card.appendChild(meta);
+    card.onclick = () => openFromShelf(p.id, false);
+    grid.appendChild(card);
+  }
+}
+
+function openShelf() {
+  const shelf = $('#shelf');
+  if (!shelf) return;
+  shelf.style.display = 'flex';
+  renderShelf();
+}
+function closeShelf() {
+  const shelf = $('#shelf');
+  if (shelf) shelf.style.display = 'none';
+}
+function openFromShelf(id, readLatest) {
+  select(id);
+  closeShelf();
+  if (readLatest) {
+    const p = state.projects.get(id);
+    const n = (p && p.completed) || 0;
+    showPane('chapters');
+    if (n) refreshChapters(id).then(() => loadChapter(n));
+  }
+}
+
+$('#open-shelf').onclick = openShelf;
+$('#shelf-close').onclick = closeShelf;
+$('#shelf-refresh').onclick = () => refreshProjects().then(renderShelf);
+$('#shelf-search').addEventListener('input', renderShelf);
+$('#shelf-filter').onchange = renderShelf;
+$('#shelf-sort').onchange = renderShelf;
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('#shelf').style.display !== 'none') closeShelf();
+});
 
 // refreshProjects 重新拉一次项目列表。被占用的项目不会推送状态变化，只能靠轮询。
 async function refreshProjects() {
