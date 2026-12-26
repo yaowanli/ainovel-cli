@@ -34,9 +34,10 @@ func (t *PlanChapterTool) Schema() map[string]any {
 	return schema.Object(
 		schema.Property("chapter", schema.Int("章节号")).Required(),
 		schema.Property("title", schema.String("暂定章节标题；写作后可按正文调整")).Required(),
-		schema.Property("goal", schema.String("本章目标")).Required(),
-		schema.Property("conflict", schema.String("核心冲突")).Required(),
-		schema.Property("hook", schema.String("章末钩子")).Required(),
+		schema.Property("goal", schema.String("本章目标：主角这章要达成什么")).Required(),
+		schema.Property("conflict", schema.String("核心冲突：遇到什么阻碍")).Required(),
+		schema.Property("turn", schema.String("可选但建议填写：本章的意外变化或局势转折（目标—冲突—转折—钩子四要素之一）")),
+		schema.Property("hook", schema.String("章末钩子：用什么勾住读者看下一章")).Required(),
 		schema.Property("emotion_arc", schema.String("情绪曲线")),
 		schema.Property("notes", schema.String("自由备忘（任何你觉得写作时需要记住的东西）")),
 		schema.Property("required_beats", schema.Array("本章必须完成的推进项", schema.String(""))),
@@ -110,6 +111,7 @@ func decodeChapterPlanArgs(args json.RawMessage) (domain.ChapterPlan, error) {
 		Title            string   `json:"title"`
 		Goal             string   `json:"goal"`
 		Conflict         string   `json:"conflict"`
+		Turn             string   `json:"turn"`
 		Hook             string   `json:"hook"`
 		EmotionArc       string   `json:"emotion_arc"`
 		Notes            string   `json:"notes"`
@@ -132,6 +134,7 @@ func decodeChapterPlanArgs(args json.RawMessage) (domain.ChapterPlan, error) {
 		Title:      a.Title,
 		Goal:       a.Goal,
 		Conflict:   a.Conflict,
+		Turn:       a.Turn,
 		Hook:       a.Hook,
 		EmotionArc: a.EmotionArc,
 		Notes:      a.Notes,

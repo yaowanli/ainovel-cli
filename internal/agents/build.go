@@ -227,7 +227,7 @@ func BuildWorkers(
 		Name:                  "architect_short",
 		Description:           "短篇规划师：为单卷、单冲突、高密度故事生成紧凑设定与扁平大纲",
 		Model:                 architectShortModel,
-		SystemPrompt:          assets.BuildArchitectPrompt(bundle.Prompts.ArchitectShort, bundle.References),
+		SystemPrompt:          assets.BuildArchitectShortPrompt(bundle.Prompts.ArchitectShort, bundle.References),
 		Tools:                 architectTools,
 		MaxTurns:              15,
 		MaxRetries:            subagentMaxRetries,

@@ -26,6 +26,11 @@ const (
 	failuresPath   = "meta/submission_failures.json"
 	// MinWords 是通用投稿字数预警线；平台各自要求不同，低于它只作 warning。
 	MinWords = 20000
+	// MinShortWords 是短故事/短篇题材的字数预警线（番茄短故事作家课堂建议 3000 字以上）。
+	MinShortWords = 3000
+	// IntroRecommendedRunes / IntroMaxRunes 是短故事导语的建议长度与预警上限（约 300 字）。
+	IntroRecommendedRunes = 300
+	IntroMaxRunes         = 600
 )
 
 type Severity string
@@ -244,6 +249,8 @@ func Check(st *store.Store, platform string) (*Report, error) {
 	if err != nil {
 		return nil, fmt.Errorf("compliance: load book: %w", err)
 	}
+	runMeta, _ := st.RunMeta.Load()
+	isShort := runMeta != nil && runMeta.PlanningTier == domain.PlanningTierShort
 	if book == nil {
 		report.Findings = append(report.Findings, Finding{
 			Category: "metadata", Rule: "book_missing", Severity: SeverityError,
@@ -268,6 +275,30 @@ func Check(st *store.Store, platform string) (*Report, error) {
 			report.Findings = append(report.Findings, Finding{
 				Category: "metadata", Rule: "synopsis_short", Severity: SeverityWarning,
 				Message: fmt.Sprintf("简介偏短（%d 字）", synLen), Suggestion: "补充主线冲突与卖点，建议 100 字以上",
+			})
+		}
+		intro := strings.TrimSpace(book.Intro)
+		if intro != "" {
+			report.Findings = append(report.Findings, scanText(intro, "metadata", "intro", 0)...)
+			introLen := len([]rune(intro))
+			if introLen < 50 {
+				report.Findings = append(report.Findings, Finding{
+					Category: "metadata", Rule: "intro_short", Severity: SeverityWarning,
+					Message:    fmt.Sprintf("导语偏短（%d 字）", introLen),
+					Suggestion: fmt.Sprintf("短故事导语建议约 %d 字：前三行切入核心冲突/反常/悬念，用具体场景与动作呈现", IntroRecommendedRunes),
+				})
+			} else if introLen > IntroMaxRunes {
+				report.Findings = append(report.Findings, Finding{
+					Category: "metadata", Rule: "intro_long", Severity: SeverityWarning,
+					Message:    fmt.Sprintf("导语偏长（%d 字）", introLen),
+					Suggestion: fmt.Sprintf("建议压缩到约 %d 字，保留一个核心钩子与最具体的场面，减少背景铺垫", IntroRecommendedRunes),
+				})
+			}
+		} else if isShort {
+			report.Findings = append(report.Findings, Finding{
+				Category: "metadata", Rule: "intro_missing", Severity: SeverityWarning,
+				Message:    "短篇/短故事缺少导语（intro）",
+				Suggestion: "通过 save_book 或手动在 meta/book.json 补充 intro：约 300 字，前三行切入核心冲突/悬念/反差/关键证据，并与正文承诺一致",
 			})
 		}
 	}
@@ -314,15 +345,25 @@ func Check(st *store.Store, platform string) (*Report, error) {
 				Suggestion: "确认平台是否接受连载投稿；完本投稿请先写完并完结",
 			})
 		}
-		if totalWords < MinWords {
+		minWords := MinWords
+		if isShort {
+			minWords = MinShortWords
+		}
+		if totalWords < minWords {
 			sev := SeverityWarning
 			if totalWords == 0 {
 				sev = SeverityError
 			}
+			label := "通用投稿预警线"
+			hint := "多数平台要求至少 2 万字以上（不同平台标准不同，按目标平台确认）"
+			if isShort {
+				label = "短故事预警线"
+				hint = "短故事通常建议至少 3000 字以上（按目标平台确认）；篇幅不足优先补关键情节过程，而非重复描写"
+			}
 			report.Findings = append(report.Findings, Finding{
 				Category: "structure", Rule: "word_count_low", Severity: sev,
-				Message:    fmt.Sprintf("全书字数约 %d，低于通用投稿预警线 %d", totalWords, MinWords),
-				Suggestion: "多数平台要求至少 2 万字以上（不同平台标准不同，按目标平台确认）",
+				Message:    fmt.Sprintf("全书字数约 %d，低于%s %d", totalWords, label, minWords),
+				Suggestion: hint,
 			})
 		}
 	}

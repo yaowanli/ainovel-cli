@@ -123,3 +123,49 @@ func TestCompareTracksNewAndResolvedRisks(t *testing.T) {
 		t.Fatalf("unexpected diff rules: %+v", cmp)
 	}
 }
+
+func TestComplianceShortStoryIntroAndWordThreshold(t *testing.T) {
+	st := setupStore(t, "第一章\n\n短正文。")
+	if err := st.RunMeta.SetPlanningTier(domain.PlanningTierShort); err != nil {
+		t.Fatal(err)
+	}
+	report, err := Check(st, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := map[string]Finding{}
+	for _, f := range report.Findings {
+		rules[f.Rule] = f
+	}
+	if f, ok := rules["intro_missing"]; !ok || f.Severity != SeverityWarning {
+		t.Fatalf("short story should warn missing intro: %+v", report.Findings)
+	}
+	if f, ok := rules["word_count_low"]; !ok || !strings.Contains(f.Message, "短故事预警线") {
+		t.Fatalf("short story should use short word threshold: %+v", report.Findings)
+	}
+
+	book, err := st.Book.Load()
+	if err != nil || book == nil {
+		t.Fatalf("load book: %v", err)
+	}
+	book.Intro = strings.Repeat("引", IntroMaxRunes+1)
+	if err := st.Book.Save(*book); err != nil {
+		t.Fatal(err)
+	}
+	report, err = Check(st, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundLong := false
+	for _, f := range report.Findings {
+		if f.Rule == "intro_long" {
+			foundLong = true
+		}
+		if f.Rule == "intro_missing" {
+			t.Fatal("intro present should not warn missing")
+		}
+	}
+	if !foundLong {
+		t.Fatalf("long intro should warn: %+v", report.Findings)
+	}
+}

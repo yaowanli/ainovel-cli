@@ -135,3 +135,37 @@ func TestComputeTitleFormats(t *testing.T) {
 		t.Errorf("uniform titles should not report: %+v", s.TitleFormats)
 	}
 }
+
+func TestComputeWebnovelReadabilityFacts(t *testing.T) {
+	long := strings.Repeat("长", 55)
+	body := long + "。然后他回头。接着她说：“走吧。”她伤心地说。\n"
+	chapters := make([]string, 5)
+	for i := range chapters {
+		chapters[i] = chapterWith(body)
+	}
+	s := Compute(Input{Chapters: chapters})
+	if s == nil {
+		t.Fatal("expected stats")
+	}
+	if s.LongSentenceRatio != 0.25 {
+		t.Errorf("long_sentence_ratio = %v, want 0.25", s.LongSentenceRatio)
+	}
+	got := map[string]int{}
+	for _, p := range s.Patterns {
+		got[p.Name] = p.Total
+	}
+	for _, name := range []string{
+		"流水账连接词『然后/接着/随后』",
+		"情绪标签对白『愤怒地说/伤心道』",
+	} {
+		if got[name] == 0 {
+			t.Errorf("missing pattern %s, got %+v", name, s.Patterns)
+		}
+	}
+	if got["流水账连接词『然后/接着/随后』"] != 10 {
+		t.Errorf("sequential connector total = %d, want 10", got["流水账连接词『然后/接着/随后』"])
+	}
+	if got["情绪标签对白『愤怒地说/伤心道』"] != 5 {
+		t.Errorf("emotion tag total = %d, want 5", got["情绪标签对白『愤怒地说/伤心道』"])
+	}
+}

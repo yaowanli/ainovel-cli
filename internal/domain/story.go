@@ -10,12 +10,16 @@ import (
 type BookMetadata struct {
 	Title    string `json:"title"`
 	Synopsis string `json:"synopsis"`
+	// Intro 是短故事/短篇导语（面向读者，约 300 字）：前三行切入核心冲突、反常或悬念。
+	// 长篇可省略；短篇规划时会要求 Architect 通过 save_book 落盘。
+	Intro string `json:"intro,omitempty"`
 }
 
 // Normalized 返回可持久化、可比较的规范值。
 func (b BookMetadata) Normalized() BookMetadata {
 	b.Title = strings.TrimSpace(b.Title)
 	b.Synopsis = strings.TrimSpace(b.Synopsis)
+	b.Intro = strings.TrimSpace(b.Intro)
 	return b
 }
 

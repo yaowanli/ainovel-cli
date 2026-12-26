@@ -36,6 +36,7 @@ type References struct {
 	Differentiation  string // 通用差异化设计参考
 	ArcTemplates     string // 题材弧型模板（按 style 加载，可为空）
 	AntiAITone       string // 去 AI 味判据库（writer/editor 共用，全程注入）
+	ShortStoryGuide  string // 短故事写作参考（番茄短故事作家课堂要点；短篇规划/前几章使用）
 }
 
 // ReferenceEntry 是单条参考资料及其呈现标题。
@@ -71,6 +72,13 @@ func architectAlwaysOnRefs(r References) []ReferenceEntry {
 		{Title: "弧型模板", Body: r.ArcTemplates},
 		{Title: "风格补充参考", Body: r.StyleReference},
 	}
+}
+
+// ShortStorySection 返回短故事全程参考段（只供 architect_short 与前几章 writer 使用）。
+func (r References) ShortStorySection() string {
+	return RenderReferenceSection("短故事写作参考", []ReferenceEntry{
+		{Title: "短故事写作参考", Body: r.ShortStoryGuide},
+	})
 }
 
 // WriterAlwaysOnSection 返回 Writer 的全程参考段，挂在 writer 系统提示词尾部。
@@ -118,6 +126,7 @@ func WriterProgressiveRefs(r References, chapter int) map[string]string {
 		add("chapter_guide", r.ChapterGuide)
 		add("dialogue_writing", r.DialogueWriting)
 		add("style_reference", r.StyleReference)
+		add("short_story_guide", r.ShortStoryGuide)
 	}
 	if chapter <= 1 {
 		add("chapter_template", r.ChapterTemplate)

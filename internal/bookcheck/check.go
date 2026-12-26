@@ -599,6 +599,22 @@ func checkStyle(inputs []ChapterInput) []domain.Finding {
 			Message:  "章末形态高度同构（几乎全是短句收尾）",
 		})
 	}
+	if stats.OpeningTimeRate >= 0.8 {
+		findings = append(findings, domain.Finding{
+			Rule:     "opening_time_uniform",
+			Severity: domain.SeverityWarning,
+			Evidence: fmt.Sprintf("开篇时间词起手率 %.2f", stats.OpeningTimeRate),
+			Message:  "章首高度同构（几乎每章都以时间/醒来式起手），建议轮换开场方式",
+		})
+	}
+	if stats.LongSentenceRatio >= 0.25 {
+		findings = append(findings, domain.Finding{
+			Rule:     "long_sentence_ratio",
+			Severity: domain.SeverityWarning,
+			Evidence: fmt.Sprintf("超过50字长句占比 %.2f", stats.LongSentenceRatio),
+			Message:  "长句占比偏高（单句超过50字），建议按动作/视线/情绪变化断句，同时保留长短句对比",
+		})
+	}
 	return findings
 }
 

@@ -98,3 +98,13 @@ func TestPlanChapterAllowsExpandedLayeredChapter(t *testing.T) {
 		t.Fatalf("expected expanded chapter to plan, got %v", err)
 	}
 }
+
+func TestDecodeChapterPlanArgsIncludesTurn(t *testing.T) {
+	plan, err := decodeChapterPlanArgs(json.RawMessage(`{"chapter":1,"title":"t","goal":"g","conflict":"c","turn":"局势翻转","hook":"h"}`))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if plan.Turn != "局势翻转" {
+		t.Fatalf("turn = %q, want 局势翻转", plan.Turn)
+	}
+}

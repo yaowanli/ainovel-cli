@@ -22,18 +22,20 @@ import (
 // 数字来自本轮优化后的实测值上浮约 30%。真正的回归（把参考资料搬回
 // tool result、或把渐进参考误升为全程）会让体积翻倍以上，这个上限能挡住。
 var promptSizeBudget = map[string]int{
-	"writer":    24000,
-	"architect": 26000,
-	"editor":    26000,
+	"writer":          24000,
+	"architect":       26000,
+	"architect_short": 26000,
+	"editor":          26000,
 }
 
 func buildAllPrompts(t *testing.T, style string) map[string]string {
 	t.Helper()
 	b := Load(style, LoadOptions{}) // 零值 opts：只用内置内容，结果确定
 	return map[string]string{
-		"writer":    BuildWriterAgentPrompt(b, style),
-		"architect": BuildArchitectPrompt(b.Prompts.ArchitectLong, b.References),
-		"editor":    BuildEditorPrompt(b.Prompts.Editor, b.References),
+		"writer":          BuildWriterAgentPrompt(b, style),
+		"architect":       BuildArchitectPrompt(b.Prompts.ArchitectLong, b.References),
+		"architect_short": BuildArchitectShortPrompt(b.Prompts.ArchitectShort, b.References),
+		"editor":          BuildEditorPrompt(b.Prompts.Editor, b.References),
 	}
 }
 

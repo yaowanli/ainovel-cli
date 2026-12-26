@@ -157,3 +157,14 @@ func findMetric(t *testing.T, report Report, key string) Metric {
 	t.Fatalf("报告缺少指标 %q", key)
 	return Metric{}
 }
+
+func TestAnalyze_WebnovelReadabilityMetrics(t *testing.T) {
+	text := strings.Repeat("长", 60) + "。\n\n然后他走了。接着她伤心地说：“别走。”\n"
+	report := Analyze(Input{Chapter: 1, Text: text})
+	for _, key := range []string{"long_sentence_ratio", "sequential_connector_density", "emotion_tag_density"} {
+		metric := findMetric(t, report, key)
+		if metric.Value <= 0 {
+			t.Errorf("metric %s should be > 0, got %v", key, metric.Value)
+		}
+	}
+}

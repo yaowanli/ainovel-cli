@@ -7,6 +7,7 @@ type ChapterPlan struct {
 	Title      string          `json:"title"`
 	Goal       string          `json:"goal"`
 	Conflict   string          `json:"conflict"`
+	Turn       string          `json:"turn,omitempty"` // 本章的意外变化/局势转折（四要素之一，可选兼容旧计划）
 	Hook       string          `json:"hook"`
 	EmotionArc string          `json:"emotion_arc,omitempty"`
 	Notes      string          `json:"notes,omitempty"` // Agent 的自由备忘

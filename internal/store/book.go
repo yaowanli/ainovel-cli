@@ -43,5 +43,8 @@ func (s *BookStore) Save(book domain.BookMetadata) error {
 }
 
 func renderBook(book domain.BookMetadata) string {
+	if book.Intro != "" {
+		return fmt.Sprintf("# 《%s》\n\n## 导语\n\n%s\n\n## 简介\n\n%s\n", book.Title, book.Intro, book.Synopsis)
+	}
 	return fmt.Sprintf("# 《%s》\n\n## 简介\n\n%s\n", book.Title, book.Synopsis)
 }

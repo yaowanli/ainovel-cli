@@ -179,3 +179,18 @@ func TestOverrideVoice_SharesAssemblyPath(t *testing.T) {
 		t.Fatal("协议模板不得被 voice 覆盖破坏")
 	}
 }
+
+func TestShortStoryGuideOnlyMountedForShortPlanner(t *testing.T) {
+	b := Load("default", LoadOptions{})
+	if strings.TrimSpace(b.References.ShortStoryGuide) == "" {
+		t.Fatal("短故事参考为空")
+	}
+	shortPrompt := BuildArchitectShortPrompt(b.Prompts.ArchitectShort, b.References)
+	if !strings.Contains(shortPrompt, "短故事写作参考") || !strings.Contains(shortPrompt, "导语（约 300 字") {
+		t.Fatal("architect_short 未挂载短故事参考")
+	}
+	longPrompt := BuildArchitectPrompt(b.Prompts.ArchitectLong, b.References)
+	if strings.Contains(longPrompt, "短故事写作参考") {
+		t.Fatal("长篇 architect 不应挂载短故事参考")
+	}
+}

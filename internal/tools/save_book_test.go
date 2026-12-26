@@ -36,3 +36,21 @@ func TestSaveBookPersistsMetadata(t *testing.T) {
 		t.Fatal("save_book should append checkpoint")
 	}
 }
+
+func TestSaveBookPersistsOptionalIntro(t *testing.T) {
+	s := store.NewStore(t.TempDir())
+	if err := s.Init(); err != nil {
+		t.Fatal(err)
+	}
+	tool := NewSaveBookTool(s)
+	args, _ := json.Marshal(map[string]any{
+		"title": "短故事", "synopsis": "一个短故事。", "intro": " 门开了，里面坐着昨天死去的人。 ",
+	})
+	if _, err := tool.Execute(context.Background(), args); err != nil {
+		t.Fatal(err)
+	}
+	book, err := s.Book.Load()
+	if err != nil || book == nil || book.Intro != "门开了，里面坐着昨天死去的人。" {
+		t.Fatalf("unexpected book: %+v err=%v", book, err)
+	}
+}

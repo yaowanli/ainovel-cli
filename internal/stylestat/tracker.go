@@ -3,6 +3,7 @@ package stylestat
 import (
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/voocel/ainovel-cli/internal/utils"
@@ -13,11 +14,13 @@ import (
 type Tracker struct {
 	mu sync.Mutex
 
-	chapters      map[int]chapterStats
-	patternTotals []int
-	sentences     map[string]sentenceAggregate
-	openingHits   int
-	version       uint64
+	chapters       map[int]chapterStats
+	patternTotals  []int
+	sentences      map[string]sentenceAggregate
+	openingHits    int
+	totalSentences int
+	longSentences  int
+	version        uint64
 
 	cacheVersion   uint64
 	cacheTitles    []string
@@ -27,12 +30,14 @@ type Tracker struct {
 }
 
 type chapterStats struct {
-	text        string
-	patterns    []int
-	sentences   map[string]int
-	endingRunes int
-	hasEnding   bool
-	openingTime bool
+	text           string
+	patterns       []int
+	sentences      map[string]int
+	endingRunes    int
+	hasEnding      bool
+	openingTime    bool
+	totalSentences int
+	longSentences  int
 }
 
 type sentenceAggregate struct {
@@ -130,6 +135,8 @@ func (t *Tracker) add(chapter chapterStats) {
 	if chapter.openingTime {
 		t.openingHits++
 	}
+	t.totalSentences += chapter.totalSentences
+	t.longSentences += chapter.longSentences
 }
 
 func (t *Tracker) subtract(chapter chapterStats) {
@@ -149,6 +156,8 @@ func (t *Tracker) subtract(chapter chapterStats) {
 	if chapter.openingTime {
 		t.openingHits--
 	}
+	t.totalSentences -= chapter.totalSentences
+	t.longSentences -= chapter.longSentences
 }
 
 func (t *Tracker) snapshot(titles, stopwords []string) *Stats {
@@ -222,6 +231,9 @@ func (t *Tracker) snapshot(titles, stopwords []string) *Stats {
 	}
 
 	stats.OpeningTimeRate = round2(float64(t.openingHits) / float64(n))
+	if t.totalSentences > 0 {
+		stats.LongSentenceRatio = round2(float64(t.longSentences) / float64(t.totalSentences))
+	}
 	stats.TitleFormats = titleFormats(titles)
 	return stats
 }
@@ -231,6 +243,16 @@ func analyzeChapter(text string) chapterStats {
 		text:      text,
 		patterns:  make([]int, len(patternDefs)),
 		sentences: chapterSentenceCounts(text),
+	}
+	for _, sentence := range sentenceSplit.Split(text, -1) {
+		sentence = strings.TrimSpace(sentence)
+		if sentence == "" || strings.HasPrefix(sentence, "#") {
+			continue
+		}
+		stats.totalSentences++
+		if len([]rune(sentence)) > longSentenceRunes {
+			stats.longSentences++
+		}
 	}
 	for i, def := range patternDefs {
 		stats.patterns[i] = len(def.re.FindAllStringIndex(text, -1))

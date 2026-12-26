@@ -36,6 +36,7 @@ type Stats struct {
 	RepeatedSentences []SentenceStat `json:"repeated_sentences,omitempty"`
 	Ending            EndingStat     `json:"ending"`
 	OpeningTimeRate   float64        `json:"opening_time_rate"`
+	LongSentenceRatio float64        `json:"long_sentence_ratio"` // 全书超过 50 字的长句占比（网文断句可读性事实）
 	TitleFormats      *TitleStat     `json:"title_formats,omitempty"`
 }
 
@@ -85,6 +86,8 @@ var patternDefs = []struct {
 	{"躯体反应『心头一紧/身子一颤/倒吸凉气』", regexp.MustCompile(`心头一[紧沉颤]|身子一[颤震僵]|倒吸(?:了)?一口凉气`)},
 	{"思维标记『心想/意识到/感到/觉得』", regexp.MustCompile(`心想|意识到|感到|觉得`)},
 	{"抽象套话『一种说不出的/的意义在于』", regexp.MustCompile(`一种说不出的|说不清[的道]|的意义在于|真正的[^。！？\n]{1,10}是`)},
+	{"流水账连接词『然后/接着/随后』", regexp.MustCompile(`然后|接着|随后|紧接着|接下来`)},
+	{"情绪标签对白『愤怒地说/伤心道』", regexp.MustCompile(`(?:愤怒|生气|高兴|开心|伤心|难过|惊讶|恐惧|害怕|紧张|焦急|激动|痛苦|兴奋)(?:地)?(?:说|道|问|答|喊|叫|笑|哭|嚷|叹)`)},
 }
 
 var (
@@ -95,6 +98,10 @@ var (
 
 // shortEndingRunes 末行不超过此字数计为"短结尾"。
 const shortEndingRunes = 30
+
+// longSentenceRunes 网文阅读体验常用的断句参考线：单句超过 50 字时通常需要
+// 按动作/视线/情绪变化断句。这里是纯事实统计，是否成病由 Editor 按题材裁定。
+const longSentenceRunes = 50
 
 // Compute 计算全书风格统计；章数不足时返回 nil。
 func Compute(in Input) *Stats {
@@ -120,8 +127,30 @@ func Compute(in Input) *Stats {
 	s.RepeatedSentences = repeatedSentences(in.Chapters)
 	s.Ending = endingShape(in.Chapters)
 	s.OpeningTimeRate = openingTimeRate(in.Chapters)
+	s.LongSentenceRatio = longSentenceRatio(in.Chapters)
 	s.TitleFormats = titleFormats(in.Titles)
 	return s
+}
+
+// longSentenceRatio 统计全书超过 50 字的长句占全部句子的比例。
+func longSentenceRatio(chapters []string) float64 {
+	total, long := 0, 0
+	for _, text := range chapters {
+		for _, sentence := range sentenceSplit.Split(text, -1) {
+			sentence = strings.TrimSpace(sentence)
+			if sentence == "" || strings.HasPrefix(sentence, "#") {
+				continue
+			}
+			total++
+			if len([]rune(sentence)) > longSentenceRunes {
+				long++
+			}
+		}
+	}
+	if total == 0 {
+		return 0
+	}
+	return round2(float64(long) / float64(total))
 }
 
 func recentWindow(chapters []string) []string {

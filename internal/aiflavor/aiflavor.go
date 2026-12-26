@@ -149,6 +149,13 @@ func dimensions() []dimension {
 			metrics: []metric{
 				{"sentence_cv", "句长离散度", "", false, func(s chapterStats) float64 { return s.sentenceCV }},
 				{"short_sentence_ratio", "短句占比", "", false, func(s chapterStats) float64 { return s.shortRatio }},
+				{"long_sentence_ratio", "长句占比(>50字)", "", true, func(s chapterStats) float64 {
+					if s.sentences == 0 {
+						return 0
+					}
+					return float64(s.longSentences) / float64(s.sentences)
+				}},
+				{"sequential_connector_density", "流水账连接词密度", "处/千字", true, func(s chapterStats) float64 { return perThousand(s.sequentialConnectors, s.runes) }},
 				{"triple_parallel", "三连排比", "处/千字", true, func(s chapterStats) float64 { return perThousand(s.parallels, s.runes) }},
 			},
 		},
@@ -159,6 +166,7 @@ func dimensions() []dimension {
 				{"tag_ratio", "标签句占比", "", true, func(s chapterStats) float64 { return s.tagRatio }},
 				{"tag_verb_diversity", "标签动词多样性", "", false, func(s chapterStats) float64 { return s.tagDiversity }},
 				{"line_length_cv", "台词长度离散度", "", false, func(s chapterStats) float64 { return s.lineCV }},
+				{"emotion_tag_density", "情绪标签对白密度", "处/千字", true, func(s chapterStats) float64 { return perThousand(s.emotionTags, s.runes) }},
 			},
 		},
 		{
@@ -250,6 +258,10 @@ type chapterStats struct {
 	sentenceCV float64
 	shortRatio float64
 
+	longSentences        int
+	sequentialConnectors int
+	emotionTags          int
+
 	quotes       int
 	tagged       int
 	tagVerbs     map[string]struct{}
@@ -267,15 +279,20 @@ var (
 	// sentenceSplit 按中文句末标点与换行切句；不用句号后面的空格，中文没有词间空格。
 	sentenceSplit = regexp.MustCompile(`[。！？!?]+|\n+`)
 	// clauseSplit 按逗号/顿号/分号切分句内小句，用于排比与四字格近似。
-	clauseSplit   = regexp.MustCompile(`[，,、；;]+`)
-	idiomRe       = regexp.MustCompile(`[\p{Han}]{4}`)
-	clicheRe      = regexp.MustCompile(`一种说不出的|说不清[的道]|的意义在于|真正的[^。！？\n]{1,10}是|不禁|不由自主|若有所思|微微一笑|深吸一口气`)
-	simileRe      = regexp.MustCompile(`像一|仿佛|如同|宛如|好似`)
-	correctionRe  = regexp.MustCompile(`不是[^。！？\n]{1,24}?[，、]?(?:而)?是`)
-	quoteRe       = regexp.MustCompile("[“「『\"]([^”」』\"]*)[”」』\"]")
-	tagVerbRe     = regexp.MustCompile(`(说道|说|问道|问|答道|答|喊道|喊|叫道|叫|笑道|笑|叹道|叹|低声道|低声|沉声道|沉声|开口道|开口|应道|应|嚷道|嚷|咕哝|嘟囔|喃喃)`)
-	openingTimeRe = regexp.MustCompile(`^(?:第[一二三四五六七八九十百千0-9]+天|次日|翌日|第二天|清晨|黎明|天亮|入夜|夜里|深夜|黄昏|傍晚|午后|早晨|那天|这天)`)
+	clauseSplit           = regexp.MustCompile(`[，,、；;]+`)
+	idiomRe               = regexp.MustCompile(`[\p{Han}]{4}`)
+	clicheRe              = regexp.MustCompile(`一种说不出的|说不清[的道]|的意义在于|真正的[^。！？\n]{1,10}是|不禁|不由自主|若有所思|微微一笑|深吸一口气`)
+	simileRe              = regexp.MustCompile(`像一|仿佛|如同|宛如|好似`)
+	correctionRe          = regexp.MustCompile(`不是[^。！？\n]{1,24}?[，、]?(?:而)?是`)
+	quoteRe               = regexp.MustCompile("[“「『\"]([^”」』\"]*)[”」』\"]")
+	tagVerbRe             = regexp.MustCompile(`(说道|说|问道|问|答道|答|喊道|喊|叫道|叫|笑道|笑|叹道|叹|低声道|低声|沉声道|沉声|开口道|开口|应道|应|嚷道|嚷|咕哝|嘟囔|喃喃)`)
+	openingTimeRe         = regexp.MustCompile(`^(?:第[一二三四五六七八九十百千0-9]+天|次日|翌日|第二天|清晨|黎明|天亮|入夜|夜里|深夜|黄昏|傍晚|午后|早晨|那天|这天)`)
+	sequentialConnectorRe = regexp.MustCompile(`然后|接着|随后|紧接着|接下来`)
+	emotionTagRe          = regexp.MustCompile(`(?:愤怒|生气|高兴|开心|伤心|难过|惊讶|恐惧|害怕|紧张|焦急|激动|痛苦|兴奋)(?:地)?(?:说|道|问|答|喊|叫|笑|哭|嚷|叹)`)
 )
+
+// longSentenceRunes 与网文断句参考线一致：单句超过 50 字计入长句事实。
+const longSentenceRunes = 50
 
 // tagVerbs 是"标签动词"白名单，用于多样性统计（避免把普通动词算进去）。
 var tagVerbs = []string{
@@ -294,6 +311,8 @@ func computeStats(text string, ruleSet rules.Structured) chapterStats {
 	s.cliches = len(clicheRe.FindAllStringIndex(text, -1))
 	s.similes = len(simileRe.FindAllStringIndex(text, -1))
 	s.corrections = len(correctionRe.FindAllStringIndex(text, -1))
+	s.sequentialConnectors = len(sequentialConnectorRe.FindAllStringIndex(text, -1))
+	s.emotionTags = len(emotionTagRe.FindAllStringIndex(text, -1))
 
 	sentences := splitNonEmpty(sentenceSplit.Split(text, -1))
 	s.sentences = len(sentences)
@@ -305,6 +324,9 @@ func computeStats(text string, ruleSet rules.Structured) chapterStats {
 			lengths = append(lengths, n)
 			if n <= 12 {
 				short++
+			}
+			if utf8.RuneCountInString(sentence) > longSentenceRunes {
+				s.longSentences++
 			}
 			// 三连排比近似：句内三个以上连续小句长度相近（±2 字）。
 			if hasTripleParallel(sentence) {

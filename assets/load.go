@@ -134,6 +134,12 @@ func BuildArchitectPrompt(prompt string, refs tools.References) string {
 	return appendReferences(prompt, refs.ArchitectAlwaysOnSection())
 }
 
+// BuildArchitectShortPrompt 在短篇规划师提示词尾部追加短故事写作参考（导语/结构/爽点/悬疑自查）。
+func BuildArchitectShortPrompt(prompt string, refs tools.References) string {
+	out := BuildArchitectPrompt(prompt, refs)
+	return appendReferences(out, refs.ShortStorySection())
+}
+
 // BuildEditorPrompt 组装 Editor 系统提示词 + 审阅全程参考段。
 // Editor 复用 Architect 那组判据：它走 novel_context(chapter=0) 拿参考包，判据同源。
 func BuildEditorPrompt(prompt string, refs tools.References) string {
@@ -210,6 +216,7 @@ func loadReferences(style string, opts LoadOptions) tools.References {
 		LongformPlanning:  mustRead(referencesFS, "references/longform-planning.md"),
 		Differentiation:   mustRead(referencesFS, "references/differentiation.md"),
 		AntiAITone:        resolveAppendable(mustRead(referencesFS, "references/anti-ai-tone.md"), "anti-ai-tone.md", opts),
+		ShortStoryGuide:   mustRead(referencesFS, "references/short-story-guide.md"),
 	}
 	if style != "" && style != "default" {
 		genreDir := "references/genres/" + style + "/"
