@@ -187,3 +187,24 @@ func TestSaveProviderConfigPreservesSelectionAndUsesPrivateMode(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateConfigPatchesOnlyTargetLayerFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".ainovel", "config.json")
+	if err := UpdateConfig(path, func(cfg *Config) error {
+		cfg.Provider = "deepseek"
+		cfg.ModelName = "deepseek-chat"
+		return nil
+	}); err != nil {
+		t.Fatalf("update empty layer: %v", err)
+	}
+	got, err := LoadConfigFile(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got.Provider != "deepseek" || got.ModelName != "deepseek-chat" {
+		t.Fatalf("selection not written: %#v", got)
+	}
+	if len(got.Providers) != 0 {
+		t.Fatalf("patch must not materialize provider credentials: %#v", got.Providers)
+	}
+}

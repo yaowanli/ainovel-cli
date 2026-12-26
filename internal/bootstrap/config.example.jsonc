@@ -10,7 +10,9 @@
   "reasoning_effort": "medium",
 
   // Provider 凭证库。key 自定义，用作上面 provider 字段引用的目标。
-  // 已知 provider（openai/anthropic/gemini/openrouter/deepseek/qwen/glm/grok/mimo/ollama/bedrock）
+  // 已知 provider（openai/anthropic/gemini/openrouter/opencode-go/opencode/deepseek/qwen/glm/grok/mimo/ollama/bedrock）
+  // opencode-go（OpenCode Go）与 opencode（OpenCode Console）内置按 OpenAI 兼容协议解析，
+  // base_url 可留空用默认地址；运行时会自动注入稳定的 x-opencode-session 请求头。
   // 可省略 type；自定义代理必须显式声明 type 指明 API 协议。
   "providers": {
     "openrouter": {

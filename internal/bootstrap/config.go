@@ -146,21 +146,36 @@ func (pc ProviderConfig) StreamIdleTimeoutValue() (time.Duration, error) {
 // RequiresAPIKey 返回该 provider 是否必须显式配置 api_key。
 // 约定：
 // 1. ollama / bedrock 允许无 key；
-// 2. 显式指定 Type 的配置视为自定义代理，允许无 key；
-// 3. 其他 provider 默认要求 key，保持对官方托管接口的保守校验。
+// 2. opencode-go / opencode 是托管服务，必须带 key；
+// 3. 显式指定 Type 的配置视为自定义代理，允许无 key；
+// 4. 其他 provider 默认要求 key，保持对官方托管接口的保守校验。
 func (pc ProviderConfig) RequiresAPIKey(name string) bool {
-	switch name {
+	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "ollama", "bedrock":
 		return false
+	case "opencode-go", "opencode":
+		return true
 	}
 	return pc.Type == ""
 }
 
+// builtinProviderTypes 把内置别名映射到实际协议适配器。
+// opencode-go / opencode 走 OpenAI 兼容协议，但 litellm 适配器不认识这两个名字，
+// 所以允许 provider 不显式写 type 也自动解析为 openai。
+var builtinProviderTypes = map[string]string{
+	"opencode-go": "openai",
+	"opencode":    "openai",
+}
+
 // ProviderType 返回有效的 API 协议类型。
-// 优先使用显式 Type；否则要求 provider 名本身已在 litellm 注册表中。
+// 优先使用显式 Type；否则查内置别名映射；再否则要求 provider 名本身已在 litellm 注册表中。
 func (pc ProviderConfig) ProviderType(name string) (string, error) {
 	if pc.Type != "" {
 		return pc.Type, nil
+	}
+	name = strings.ToLower(strings.TrimSpace(name))
+	if providerType, ok := builtinProviderTypes[name]; ok {
+		return providerType, nil
 	}
 	if llm.IsProviderRegistered(name) {
 		return name, nil

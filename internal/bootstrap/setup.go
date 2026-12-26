@@ -54,6 +54,8 @@ var setupProviders = []setupProvider{
 	{name: "anthropic", label: "Anthropic"},
 	{name: "gemini", label: "Gemini"},
 	{name: "openai", label: "OpenAI"},
+	{name: "opencode-go", label: "OpenCode Go", baseURL: "https://opencode.ai/inference/go/openai/v1"},
+	{name: "opencode", label: "OpenCode Console", baseURL: "https://opencode.ai/inference/openai/v1"},
 	{name: "deepseek", label: "DeepSeek"},
 	{name: "qwen", label: "Qwen"},
 	{name: "glm", label: "GLM"},

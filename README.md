@@ -19,7 +19,7 @@
 - **用户实时干预** — 写作过程中随时在输入框注入修改意见（无需暂停），系统自动评估影响范围并重写受影响章节
 - **可选逐章验收** — 默认仍全自动；需要精细控制时用 `/review on`，每次 `/next` 只放行一个新章节，返工和崩溃恢复不会误消耗许可
 - **TUI + Headless 双入口** — 既可在交互界面实时观察和干预，也可在服务器、NAS 或 CI 中无界面持续运行
-- **多 LLM 支持** — OpenRouter / Anthropic / Gemini / OpenAI 等等随意切换
+- **多 LLM 支持** — OpenRouter / Anthropic / Gemini / OpenAI / OpenCode Go / OpenCode Console / DeepSeek / Qwen / GLM / Grok / 本地 Ollama / Bedrock 等随意切换，支持按角色分配不同模型
 
 ## 架构
 
@@ -322,7 +322,7 @@ docker compose run --rm ainovel --headless --prompt "写一本悬疑短篇"
 
 每本小说绑定到启动目录，产物落在 `{cwd}/output/novel/`。换目录启动 = 换一本，`cd` 回去启动 = 自动从最近 checkpoint 恢复。配置 `~/.ainovel/config.json` 全局共享，无需复制。
 
-也可以用多项目 Web 控制台（`ainovel-server`）统一管理 `workspace/` 下的全部小说、挂载外部已有书，并在页面里使用验收、导出、同步、返工、去 AI 味、重开、规则扫描、诊断、导入、仿写/风格 skill、版本 fork、阶段共创和模型/Provider 配置等能力；运行方式见 `cmd/ainovel-server/README.md`。
+也可以用多项目 Web 控制台（`ainovel-server`）统一管理 `workspace/` 下的全部小说、挂载外部已有书，并在页面里使用验收、导出、同步、返工、去 AI 味、重开、规则扫描、诊断、导入、仿写/风格 skill、版本 fork、阶段共创和模型/Provider 配置等能力；运行方式见 `cmd/ainovel-server/README.md`。其中「模型」页可以用预设快速接入多家 Provider、编辑每家模型库、测试连接，并在已配置的任意 Provider/模型之间切换；每本书的当前模型选择写回该书自己的 `.ainovel/config.json`，不会影响其它书。
 
 ### 配置文件
 
@@ -378,6 +378,24 @@ docker compose run --rm ainovel --headless --prompt "写一本悬疑短篇"
 Provider 详情中的 API Key 与 Base URL 支持原位编辑，已有 Key 只显示首尾脱敏提示；“测试连接”会使用当前草稿和所选模型发送一个最小真实请求，可能产生少量 API 用量，但测试结果不会阻止保存或触发自动降级。任意 `extra`、`extra_body`、`stream_idle_timeout` 等高级配置仍在界面显示的实际配置文件中维护。
 
 `reasoning_effort` 为默认推理强度，可选值为 `off` / `low` / `medium` / `high` / `xhigh` / `max`；省略或空字符串表示沿用模型/provider 默认。`roles.<role>.reasoning_effort` 可按角色覆盖，未配置时继承顶层 `reasoning_effort`。推理强度按“意图 × 能力”生效：配置里存的是你选定的**原始意图**，实际下发时再按该角色**当前模型的能力**钳制——换到能力较低的模型只是当次生效值被钳低，存储的意图不变，切回强模型即自动恢复。TUI `/model` 面板切换 provider、model 或推理强度后，会写回当前生效的那份配置（与 `/config` 一致：项目级存在则写项目，否则写全局）。
+
+#### Web 控制台：模型与多 Provider 切换
+
+`ainovel-server` 的右侧「模型」页提供与 TUI 对等的图形化管理：
+
+1. **角色模型**：选择角色（`default` / `writer` / `editor` / `polisher` 等）→ 选择 provider → 选择该 provider 下的模型 → 点「切换模型」，立即热生效。下拉上方会提示当前生效模型及继承来源；父角色切换后未显式配置的子角色自动跟随。推理强度通过右侧输入框 + 「设置推理强度」单独调整。
+2. **Provider 管理**：顶部下拉内置 `openrouter` / `anthropic` / `gemini` / `openai` / `opencode-go` / `opencode` / `deepseek` / `qwen` / `glm` / `grok` / `ollama` / `bedrock` / 自定义代理预设，选择后点「新增」即可填入默认 `base_url`。已配置的 Provider 以卡片列表展示（含 Key 脱敏提示、Base URL、模型数），点击卡片可重新编辑。
+3. **模型库**：用 JSON 数组填写该 Provider 可用模型，例如：
+   ```json
+   [
+     {"name": "gpt-4o", "context_window": 128000},
+     {"name": "deepseek-chat", "context_window": 128000}
+   ]
+   ```
+   `name` 必填；`context_window` 省略时按模型注册表/200K 兜底自动解析；需要强制声明结构化输出能力时可加 `"json_schema": true` 或 `false`。
+4. **API Key**：已有 Key 输入框留空并保持 `keep` 即可沿用；输入新值时自动切到 `replace`；`clear` 清除凭证。
+5. **测试连接**：使用当前表单草稿和第一个模型发送一次最小真实请求，不保存配置（可能产生少量 API 用量）。
+6. **保存位置**：Provider 定义与模型选择写入当前书目录的 `.ainovel/config.json`（`<base>/.ainovel/config.json` 和全局配置作为共享基底继承），因此同一进程里不同书可以自由使用不同 Provider/模型而互不覆盖。手工编辑配置文件后需重启服务加载。
 
 `providers.<name>.api` 仅对 `type: "openai"` 或内置 `openai` 生效，用于选择 OpenAI 协议 endpoint：`chat`（默认，`base_url + /chat/completions`）或 `responses`（`base_url + /responses`）。`base_url` 若已包含路径（如火山方舟的 `/api/v3`），该路径会原样保留；只填写域名时默认使用 OpenAI 的 `/v1`。Codex 类代理通常需要配置为 `responses`。
 
@@ -545,6 +563,39 @@ output/novel/meta/simulation_profile.json
 
 继承是**解析期**行为：只配 `roles.writer` 时，`polisher` 自动同模型；把 `polisher` 单独指到更强或更便宜的角色后，父角色切换不影响它。现有配置无需修改。`/model` 面板可切换上表全部角色，并标注当前是"继承 X"还是已显式配置。
 
+#### OpenCode Go / OpenCode Console
+
+内置两个 OpenCode 推理网关，`base_url` 可留空使用默认地址：
+
+| Provider key | 默认 Base URL | 说明 |
+|---|---|---|
+| `opencode-go` | `https://opencode.ai/inference/go/openai/v1` | OpenCode Go 订阅 |
+| `opencode` | `https://opencode.ai/inference/openai/v1` | OpenCode Console（按量付费） |
+
+API Key 从 OpenCode Console 创建（形如 `oc_sk_...`）。配置示例：
+
+```jsonc
+{
+  "provider": "opencode-go",
+  "model": "glm-5.3",
+  "providers": {
+    "opencode-go": {
+      "api_key": "oc_sk_xxx",
+      "base_url": "https://opencode.ai/inference/go/openai/v1",
+      "models": [
+        { "name": "glm-5.3", "context_window": 1000000 },
+        { "name": "kimi-k3", "context_window": 1048576 }
+      ]
+    }
+  }
+}
+```
+
+- 二者按 OpenAI 兼容协议解析，无需显式写 `"type": "openai"`。
+- 运行时自动注入稳定的 `x-opencode-session` 请求头：按书的输出目录派生，同一本书重启后仍复用同一会话 ID，不同书互不共享；若在 `extra.headers` 中显式配置了 `x-opencode-session`，以用户配置优先。
+- 自动补充 `User-Agent: ainovel-cli/1.0`（用户可在 `extra.user_agent` 覆盖）。
+- 可用模型 ID 可查 `https://opencode.ai/inference/go/v1/models`（Go）或 `https://opencode.ai/inference/v1/models`（Console）。
+
 #### 自定义代理
 
 选择任意 Provider 后填写代理地址即可，或使用 Custom Proxy 并指定 API 协议类型。自定义代理的 `api_key` 可选；如果你的代理不需要认证，可以省略：
@@ -566,7 +617,7 @@ output/novel/meta/simulation_profile.json
 }
 ```
 
-支持的 Provider：`openrouter` / `anthropic` / `gemini` / `openai` / `deepseek` / `qwen` / `glm` / `grok` / `ollama` / `bedrock` 及任意自定义代理。
+支持的 Provider：`openrouter` / `anthropic` / `gemini` / `openai` / `opencode-go`（OpenCode Go） / `opencode`（OpenCode Console） / `deepseek` / `qwen` / `glm` / `grok` / `ollama` / `bedrock` 及任意自定义代理。
 
 如果代理是 Anthropic 协议，并限制只能由 Claude Code 客户端访问，`type` 应设为 `anthropic`，`anthropic_beta` 放在 `extra` 顶层，Stainless 等 HTTP 头放在 `extra.headers` 中：
 

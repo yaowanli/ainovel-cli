@@ -2,9 +2,13 @@ package bootstrap
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -372,9 +376,107 @@ func ModelProvider(m agentcore.ChatModel) string {
 	return ""
 }
 
+const openCodeSessionHeader = "x-opencode-session"
+
+// isOpenCodeProvider 判断该 provider 是否属于 OpenCode 推理网关。
+// opencode-go（Go 订阅）要求每次推理请求携带稳定的 x-opencode-session；
+// opencode（Console）同样用于路由与 prompt cache 亲和。自定义代理若指向
+// opencode.ai 也自动纳入，避免用户自己起别名时漏掉必需请求头。
+func isOpenCodeProvider(name string, pc ProviderConfig) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "opencode-go", "opencode":
+		return true
+	}
+	raw := strings.TrimSpace(pc.BaseURL)
+	if raw == "" {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(u.Hostname(), "opencode.ai")
+}
+
+// openCodeSessionID 生成 OpenCode 会话标识：同一本书（OutputDir）稳定不变，
+// 重启后仍能复用服务端 prompt cache；不同书互不共享。
+func openCodeSessionID(identity string) string {
+	identity = strings.TrimSpace(identity)
+	if identity == "" {
+		var b [12]byte
+		if _, err := rand.Read(b[:]); err == nil {
+			return "ses_" + hex.EncodeToString(b[:])
+		}
+		return "ses_ainovel"
+	}
+	sum := sha256.Sum256([]byte("ainovel-opencode-session\x00" + identity))
+	return "ses_" + hex.EncodeToString(sum[:12])
+}
+
+// withOpenCodeSessions 为 OpenCode 系列 provider 注入会话请求头与自有 User-Agent。
+// 只改内存副本，不回写配置；用户显式配置了 x-opencode-session 时尊重用户值。
+func withOpenCodeSessions(cfg Config) Config {
+	needsPatch := false
+	for name, pc := range cfg.Providers {
+		if isOpenCodeProvider(name, pc) {
+			needsPatch = true
+			break
+		}
+	}
+	if !needsPatch {
+		return cfg
+	}
+
+	sessionID := ""
+	out := cfg
+	out.Providers = make(map[string]ProviderConfig, len(cfg.Providers))
+	for name, pc := range cfg.Providers {
+		out.Providers[name] = pc
+		if !isOpenCodeProvider(name, pc) {
+			continue
+		}
+		if sessionID == "" {
+			sessionID = openCodeSessionID(cfg.OutputDir)
+		}
+		extra := make(map[string]any, len(pc.Extra)+2)
+		for k, v := range pc.Extra {
+			extra[k] = v
+		}
+		headers := make(map[string]any)
+		switch h := pc.Extra["headers"].(type) {
+		case map[string]any:
+			for k, v := range h {
+				headers[k] = v
+			}
+		case map[string]string:
+			for k, v := range h {
+				headers[k] = v
+			}
+		}
+		hasSession := false
+		for k := range headers {
+			if strings.EqualFold(k, openCodeSessionHeader) {
+				hasSession = true
+				break
+			}
+		}
+		if !hasSession {
+			headers[openCodeSessionHeader] = sessionID
+		}
+		extra["headers"] = headers
+		if _, ok := extra["user_agent"]; !ok {
+			extra["user_agent"] = "ainovel-cli/1.0"
+		}
+		pc.Extra = extra
+		out.Providers[name] = pc
+	}
+	return out
+}
+
 // NewModelSet 根据配置创建多模型集合。
 // 相同 provider+model 组合复用同一个实例。
 func NewModelSet(cfg Config) (*ModelSet, error) {
+	cfg = withOpenCodeSessions(cfg)
 	cache := make(map[string]agentcore.ChatModel)
 
 	// 创建默认模型

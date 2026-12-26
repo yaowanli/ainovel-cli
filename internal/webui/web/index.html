@@ -110,6 +110,19 @@
   .sec .row { margin-bottom: 5px; flex-wrap: wrap; }
   .sec input, .sec select, .sec textarea { padding: 4px 6px; font-size: 12px; }
   .sec button { font-size: 12px; padding: 3px 7px; }
+  .sec select { width: auto; }
+  .provider-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+  .provider-item {
+    border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px;
+    background: var(--panel2); cursor: pointer;
+  }
+  .provider-item:hover { border-color: #3a4252; }
+  .provider-item.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .provider-item .pname { font-weight: 600; font-size: 12px; display: flex; align-items: center; gap: 6px; }
+  .provider-item .pmeta { color: var(--dim); font-size: 11px; margin-top: 2px; word-break: break-all; }
+  .badge { font-size: 10px; padding: 0 5px; border-radius: 3px; background: var(--accent); color: #0f1115; font-weight: 600; }
+  .badge.quiet { background: var(--panel); color: var(--dim); border: 1px solid var(--line); font-weight: 400; }
+  #model-result { white-space: pre-wrap; word-break: break-word; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: 12px/1.5 ui-monospace, Menlo, monospace; }
   #tool-result { white-space: pre-wrap; word-break: break-word; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: 12px/1.5 ui-monospace, Menlo, monospace; min-height: 60px; }
   #chapter-select { width: auto; flex: 1; }
   /* ── 书架 ── */
@@ -356,38 +369,64 @@
       <div class="sec">
         <h2>角色模型</h2>
         <div class="row">
-          <select id="m-role"></select>
-          <select id="m-provider"></select>
-          <select id="m-model"></select>
+          <select id="m-role" title="角色"></select>
         </div>
         <div class="row">
+          <select id="m-provider" title="Provider"></select>
+          <select id="m-model" title="模型"></select>
+        </div>
+        <div class="hint" id="m-current" style="margin-bottom:5px"></div>
+        <div class="row">
           <input id="m-thinking" placeholder="thinking: off/low/medium/high/xhigh/max">
-          <button id="m-switch">切换模型</button>
+        </div>
+        <div class="row">
+          <button class="pri" id="m-switch">切换模型</button>
           <button id="m-thinking-btn">设置推理强度</button>
           <button id="m-refresh">刷新</button>
         </div>
       </div>
       <div class="sec">
-        <h2>Provider 配置（保存到当前书配置层）</h2>
+        <h2>Provider 管理（保存到当前书配置层）</h2>
         <div class="row">
-          <input id="cfg-provider" placeholder="provider key">
-          <input id="cfg-type" placeholder="type(可选 openai/anthropic)">
-          <input id="cfg-base" placeholder="base_url">
+          <select id="cfg-preset" style="flex:1" title="选择预设后点新增"></select>
+          <button id="cfg-preset-add">新增</button>
+        </div>
+        <div id="cfg-provider-list" class="provider-list"></div>
+        <div class="hint" id="cfg-form-title" style="margin:4px 0">新增 Provider：先选预设或直接填写</div>
+        <div class="row">
+          <input id="cfg-provider" placeholder="provider key，如 openrouter / deepseek / 自定义名称">
         </div>
         <div class="row">
-          <input id="cfg-key" placeholder="api_key(留空保持原值)">
-          <select id="cfg-key-action">
+          <select id="cfg-type" style="flex:0 0 118px" title="API 协议类型">
+            <option value="">type（内置可留空）</option>
+            <option value="openai">openai</option>
+            <option value="anthropic">anthropic</option>
+            <option value="gemini">gemini</option>
+          </select>
+          <input id="cfg-base" placeholder="base_url（内置可留空用默认地址）" style="flex:1">
+        </div>
+        <div class="row">
+          <input id="cfg-key" placeholder="api_key（留空保持原值）" style="flex:1">
+          <select id="cfg-key-action" style="flex:0 0 86px" title="API Key 操作">
             <option value="keep">keep</option>
             <option value="replace">replace</option>
             <option value="clear">clear</option>
           </select>
         </div>
         <div class="row">
-          <input id="cfg-models" placeholder='models JSON: [{"name":"gpt-4o","context_window":128000}]'>
-          <button id="cfg-save">保存 Provider</button>
+          <textarea id="cfg-models" rows="4" placeholder='models JSON：[{"name":"gpt-4o","context_window":128000}]'></textarea>
+        </div>
+        <div class="hint" style="margin-bottom:5px">models 为 JSON 数组，每项至少填 name；context_window 可省略（自动识别）；可选 json_schema:true/false。</div>
+        <div class="row">
+          <button id="cfg-test">测试连接</button>
+          <button class="pri" id="cfg-save">保存 Provider</button>
+          <button id="cfg-reset">重置表单</button>
         </div>
       </div>
-      <pre id="model-result" style="white-space:pre-wrap"></pre>
+      <div class="sec">
+        <h2>配置详情</h2>
+        <pre id="model-result"></pre>
+      </div>
     </div>
   </div>
 </div>

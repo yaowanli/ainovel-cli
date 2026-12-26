@@ -718,92 +718,295 @@ $('#t-co-chat').onclick = async () => {
 
 // 模型 / Provider 配置
 let modelData = null;
+let editingProvider = null;
+
+function fillTypeOptions(value) {
+  const sel = $('#cfg-type');
+  if (value && ![...sel.options].some(o => o.value === value)) {
+    const o = el('option', null, value);
+    o.value = value;
+    sel.appendChild(o);
+  }
+  sel.value = value || '';
+}
+
+function renderPresets() {
+  const sel = $('#cfg-preset');
+  const prev = sel.value;
+  sel.textContent = '';
+  for (const p of modelData.presets || []) {
+    const o = el('option', null, `${p.label}（${p.name}）`);
+    o.value = p.name;
+    sel.appendChild(o);
+  }
+  if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+}
+
+function renderProviders() {
+  const box = $('#cfg-provider-list');
+  box.textContent = '';
+  const list = modelData.providers || [];
+  if (!list.length) {
+    box.appendChild(el('div', 'hint', '还没有配置 Provider。'));
+    return;
+  }
+  for (const p of list) {
+    const item = el('div', 'provider-item' + (editingProvider === p.name ? ' sel' : ''));
+    const head = el('div', 'pname');
+    head.appendChild(el('span', null, p.name));
+    if (p.name === modelData.default_provider) head.appendChild(el('span', 'badge', '默认'));
+    head.appendChild(el('span', 'badge quiet', `${(p.models || []).length} 个模型`));
+    if (p.type) head.appendChild(el('span', 'badge quiet', p.type));
+    item.appendChild(head);
+    const key = p.requires_api_key
+      ? (p.has_api_key ? `Key ${p.api_key_hint || '已配置'}` : 'Key 未配置')
+      : '免 Key';
+    const addr = p.base_url || '默认地址';
+    const names = (p.models || []).map(m => m.name).join(', ');
+    item.appendChild(el('div', 'pmeta', `${key} · ${addr}` + (names ? ` · ${names}` : '')));
+    item.onclick = () => editProvider(p.name);
+    box.appendChild(item);
+  }
+}
+
+function resetProviderForm() {
+  editingProvider = null;
+  $('#cfg-provider').readOnly = false;
+  $('#cfg-provider').value = '';
+  $('#cfg-provider').placeholder = 'provider key，如 openrouter / deepseek / 自定义名称';
+  fillTypeOptions('');
+  $('#cfg-base').value = '';
+  $('#cfg-key').value = '';
+  $('#cfg-key-action').value = 'replace';
+  $('#cfg-models').value = '';
+  $('#cfg-form-title').textContent = '新增 Provider：先选预设或直接填写';
+  if (modelData) renderProviders();
+}
+
+function editProvider(name) {
+  if (!modelData) return;
+  const p = (modelData.providers || []).find(x => x.name === name);
+  if (!p) { resetProviderForm(); return; }
+  editingProvider = p.name;
+  $('#cfg-provider').value = p.name;
+  $('#cfg-provider').readOnly = true;
+  fillTypeOptions(p.type || '');
+  $('#cfg-base').value = p.base_url || '';
+  $('#cfg-key').value = '';
+  $('#cfg-key-action').value = p.has_api_key ? 'keep' : 'replace';
+  const models = (p.models || []).map(m => {
+    const row = { name: m.name };
+    if (m.context_window) row.context_window = m.context_window;
+    if (typeof m.json_schema === 'boolean') row.json_schema = m.json_schema;
+    return row;
+  });
+  $('#cfg-models').value = JSON.stringify(models, null, 2);
+  $('#cfg-form-title').textContent = `编辑 Provider：${p.name}`;
+  renderProviders();
+}
+
+function applyPreset(name) {
+  const preset = (modelData.presets || []).find(p => p.name === name);
+  if (!preset) return;
+  resetProviderForm();
+  const existing = (modelData.providers || []).find(p => p.name === preset.name);
+  if (existing && !preset.need_type) {
+    editProvider(existing.name);
+    return;
+  }
+  $('#cfg-provider').value = preset.need_type ? '' : preset.name;
+  $('#cfg-provider').placeholder = preset.need_type ? '自定义 Provider 名称，如 my-proxy' : 'provider key';
+  fillTypeOptions(preset.need_type ? 'openai' : '');
+  $('#cfg-base').value = preset.base_url || '';
+  $('#cfg-key-action').value = preset.api_key_optional ? 'keep' : 'replace';
+  $('#cfg-models').value = '';
+  $('#cfg-form-title').textContent = preset.need_type
+    ? '新增 Custom Proxy：填写名称、协议、base_url 与模型'
+    : `新增 Provider：${preset.label}${existing ? '（同名配置已存在，保存将覆盖）' : ''}`;
+  if (preset.need_type) $('#cfg-provider').focus();
+}
+
+function syncRoleHint() {
+  if (!modelData) return;
+  const role = (modelData.roles || []).find(r => r.role === $('#m-role').value);
+  const hint = $('#m-current');
+  if (!role) { hint.textContent = ''; return; }
+  const prov = $('#m-provider').value;
+  const model = $('#m-model').value;
+  const same = prov === role.provider && model === role.model;
+  hint.textContent = `当前生效：${role.provider}/${role.model}` +
+    (role.inherited_from ? `（继承自 ${role.inherited_from}）` : '（显式配置）') +
+    (same ? '' : `；已选择 ${prov}/${model}，点「切换模型」后生效`);
+}
+
+function syncModelsForProvider(wantModel) {
+  if (!modelData) return;
+  const prov = (modelData.providers || []).find(p => p.name === $('#m-provider').value);
+  const sel = $('#m-model');
+  sel.textContent = '';
+  const names = ((prov && prov.models) || []).map(m => m.name);
+  if (wantModel && !names.includes(wantModel)) names.unshift(wantModel);
+  for (const name of names) {
+    const o = el('option', null, name);
+    o.value = name;
+    sel.appendChild(o);
+  }
+  if (wantModel && names.includes(wantModel)) sel.value = wantModel;
+  else if (names.length) sel.value = names[0];
+  syncRoleHint();
+}
+
 function syncModelSelectors() {
   if (!modelData) return;
   const roleSel = $('#m-role');
   const provSel = $('#m-provider');
-  const modelSel = $('#m-model');
-  const curRole = roleSel.value;
+  const prevRole = roleSel.value;
   roleSel.textContent = '';
   for (const r of modelData.roles || []) {
     const o = el('option', null, `${r.role} · ${r.provider}/${r.model}${r.inherited_from ? '（继承 ' + r.inherited_from + '）' : ''}`);
     o.value = r.role;
     roleSel.appendChild(o);
   }
-  if (curRole && [...roleSel.options].some(o => o.value === curRole)) roleSel.value = curRole;
-  const curProv = provSel.value || modelData.default_provider;
+  if (prevRole && [...roleSel.options].some(o => o.value === prevRole)) roleSel.value = prevRole;
+  else if ((modelData.roles || []).some(r => r.role === 'default')) roleSel.value = 'default';
+  else if ((modelData.roles || []).length) roleSel.value = modelData.roles[0].role;
+
+  const selectedRole = (modelData.roles || []).find(r => r.role === roleSel.value) || null;
   provSel.textContent = '';
   for (const p of modelData.providers || []) {
     const o = el('option', null, p.name);
     o.value = p.name;
     provSel.appendChild(o);
   }
-  if (curProv && [...provSel.options].some(o => o.value === curProv)) provSel.value = curProv;
-  else provSel.value = modelData.default_provider || (modelData.providers[0] && modelData.providers[0].name) || '';
-  syncModelsForProvider();
-}
-function syncModelsForProvider() {
-  if (!modelData) return;
-  const prov = modelData.providers.find(p => p.name === $('#m-provider').value);
-  const sel = $('#m-model');
-  sel.textContent = '';
-  for (const m of (prov && prov.models) || []) {
-    const o = el('option', null, m.name);
-    o.value = m.name;
-    sel.appendChild(o);
+  let wantProv = selectedRole ? selectedRole.provider : modelData.default_provider;
+  if (!wantProv || ![...provSel.options].some(o => o.value === wantProv)) wantProv = modelData.default_provider;
+  if (!wantProv || ![...provSel.options].some(o => o.value === wantProv)) {
+    wantProv = provSel.options[0] ? provSel.options[0].value : '';
   }
+  provSel.value = wantProv;
+  syncModelsForProvider(selectedRole ? selectedRole.model : '');
+  $('#m-thinking').value = selectedRole ? (selectedRole.thinking || '') : '';
 }
+
 async function loadModels() {
   const id = state.selected;
   if (!id) { $('#model-result').textContent = '先选择一个项目'; return; }
   try {
     const r = await api(`/api/projects/${id}/models`);
     modelData = r.data;
+    renderPresets();
+    if (editingProvider && !(modelData.providers || []).some(p => p.name === editingProvider)) {
+      editingProvider = null;
+    }
+    renderProviders();
     syncModelSelectors();
     $('#model-result').textContent = JSON.stringify(modelData, null, 2);
   } catch (e) { $('#model-result').textContent = '加载模型配置失败：' + e.message; }
 }
-$('#m-provider').onchange = syncModelsForProvider;
+
+$('#m-role').onchange = () => {
+  if (!modelData) return;
+  const role = (modelData.roles || []).find(r => r.role === $('#m-role').value);
+  if (!role) return;
+  const provSel = $('#m-provider');
+  if ([...provSel.options].some(o => o.value === role.provider)) provSel.value = role.provider;
+  syncModelsForProvider(role.model);
+  $('#m-thinking').value = role.thinking || '';
+};
+$('#m-provider').onchange = () => syncModelsForProvider('');
+$('#m-model').onchange = () => syncRoleHint();
 $('#m-refresh').onclick = () => loadModels();
 $('#m-switch').onclick = async () => {
   const id = selectedID(); if (!id) return;
+  const provider = $('#m-provider').value;
+  const model = $('#m-model').value;
+  if (!provider || !model) { toast('没有可用模型，请先在下方配置 Provider'); return; }
+  const role = $('#m-role').value || 'default';
   try {
-    await api(`/api/projects/${id}/model`, { role: $('#m-role').value, provider: $('#m-provider').value, model: $('#m-model').value });
-    toast('模型已切换');
-    loadModels();
+    await api(`/api/projects/${id}/model`, { role, provider, model });
+    toast(`模型已切换：${role} → ${provider}/${model}`);
+    await loadModels();
   } catch (e) { toast(e.message); }
 };
 $('#m-thinking-btn').onclick = async () => {
   const id = selectedID(); if (!id) return;
+  const role = $('#m-role').value || 'default';
+  const thinking = $('#m-thinking').value.trim();
   try {
-    await api(`/api/projects/${id}/model`, { role: $('#m-role').value, thinking: $('#m-thinking').value.trim() });
-    toast('推理强度已设置');
-    loadModels();
+    await api(`/api/projects/${id}/model`, { role, thinking });
+    toast(`推理强度已设置：${role} → ${thinking || '默认'}`);
+    await loadModels();
   } catch (e) { toast(e.message); }
 };
+
+function parseModelsJSON() {
+  const raw = $('#cfg-models').value.trim();
+  if (!raw) throw new Error('请至少配置一个模型（models JSON）');
+  let models;
+  try { models = JSON.parse(raw); } catch (_) { throw new Error('models JSON 格式错误'); }
+  if (!Array.isArray(models) || models.length === 0) throw new Error('models 必须是非空 JSON 数组');
+  return models;
+}
+
+function buildProviderPayload(test) {
+  const provider = $('#cfg-provider').value.trim();
+  if (!provider) throw new Error('请填写 provider key');
+  const models = parseModelsJSON();
+  const apiKey = $('#cfg-key').value.trim();
+  let action = $('#cfg-key-action').value;
+  if (apiKey && action === 'keep') action = 'replace';
+  const payload = {
+    provider,
+    type: $('#cfg-type').value.trim(),
+    base_url: $('#cfg-base').value.trim(),
+    api_key: apiKey,
+    api_key_action: action,
+    models,
+  };
+  if (test) {
+    const first = models[0] && models[0].name;
+    if (!first) throw new Error('models 第一项缺少 name');
+    payload.test_model = first;
+    payload.test_only = true;
+  }
+  return payload;
+}
+
 $('#cfg-save').onclick = async () => {
   const id = selectedID(); if (!id) return;
-  let models = [];
-  try { if ($('#cfg-models').value.trim()) models = JSON.parse($('#cfg-models').value); } catch (_) { toast('models JSON 格式错误'); return; }
+  let payload;
+  try { payload = buildProviderPayload(false); } catch (e) { toast(e.message); return; }
   try {
-    await api(`/api/projects/${id}/configure-model`, {
-      provider: $('#cfg-provider').value.trim(),
-      type: $('#cfg-type').value.trim(),
-      base_url: $('#cfg-base').value.trim(),
-      api_key: $('#cfg-key').value.trim(),
-      api_key_action: $('#cfg-key-action').value,
-      models,
-    });
-    toast('Provider 已保存');
-    loadModels();
+    await api(`/api/projects/${id}/configure-model`, payload);
+    toast(`Provider 已保存：${payload.provider}`);
+    await loadModels();
+    editProvider(payload.provider);
   } catch (e) { toast(e.message); }
 };
-$('#cfg-base').addEventListener('change', () => {
-  if (modelData && $('#cfg-provider').value) {
-    const p = modelData.providers.find(x => x.name === $('#cfg-provider').value.trim());
-    if (p && !$('#cfg-base').value) $('#cfg-base').value = p.base_url || '';
+$('#cfg-test').onclick = async () => {
+  const id = selectedID(); if (!id) return;
+  let payload;
+  try { payload = buildProviderPayload(true); } catch (e) { toast(e.message); return; }
+  const btn = $('#cfg-test');
+  btn.disabled = true; btn.textContent = '测试中…';
+  try {
+    const r = await api(`/api/projects/${id}/configure-model`, payload);
+    const model = (r.data && r.data.model) || payload.test_model;
+    toast(`连接成功：${payload.provider}/${model}`);
+  } catch (e) { toast('连接失败：' + e.message); }
+  finally { btn.disabled = false; btn.textContent = '测试连接'; }
+};
+$('#cfg-reset').onclick = resetProviderForm;
+$('#cfg-preset-add').onclick = () => applyPreset($('#cfg-preset').value);
+$('#cfg-preset').onchange = () => applyPreset($('#cfg-preset').value);
+$('#cfg-key').oninput = () => {
+  if ($('#cfg-key').value.trim()) {
+    $('#cfg-key-action').value = 'replace';
+  } else if (editingProvider) {
+    const p = (modelData.providers || []).find(x => x.name === editingProvider);
+    if (p && p.has_api_key) $('#cfg-key-action').value = 'keep';
   }
-});
+};
 
 // token 初始化：URL/localStorage -> 输入框
 (function initToken() {

@@ -11,6 +11,7 @@ type newOptions struct {
 	logAlsoStderr bool
 	logAttrs      []slog.Attr
 	rulesOptions  *rules.LoadOptions
+	configPath    string
 }
 
 // NewOption 配置 Host 构造过程，运行时资源仍由 Host 持有。
@@ -35,5 +36,17 @@ func WithFileLog(filename string, alsoStderr bool, attrs ...slog.Attr) NewOption
 func WithUserRulesOptions(opts rules.LoadOptions) NewOption {
 	return func(no *newOptions) {
 		no.rulesOptions = &opts
+	}
+}
+
+// WithConfigPath 指定模型/Provider 配置的写回文件。
+//
+// 默认使用 bootstrap.EffectiveConfigPath()（绑定进程 cwd），单项目 CLI 场景正确；
+// 多项目服务端一个进程同时服务多本书，必须由调用方按项目目录显式传入，
+// 否则在 A 书切换模型会写进共享 cwd 的配置文件（既污染其它书，也可能被本书
+// 项目级配置覆盖而重启后丢失）。
+func WithConfigPath(path string) NewOption {
+	return func(no *newOptions) {
+		no.configPath = path
 	}
 }

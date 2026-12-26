@@ -293,3 +293,35 @@ func TestConfigureModelsSuggestsSwitchForNewProvider(t *testing.T) {
 		t.Fatalf("新增非当前 Provider 后应提示切换，event=%q", event.Summary)
 	}
 }
+
+func TestSwitchModelPersistsSelectionWithoutCopyingProviderSecrets(t *testing.T) {
+	h, _ := newModelConfigTestHost(t)
+	layer := filepath.Join(t.TempDir(), "book", ".ainovel", "config.json")
+	h.configPath = layer
+	if err := h.SwitchModel("default", "proxy", "writer-model"); err != nil {
+		t.Fatalf("switch: %v", err)
+	}
+	saved, err := bootstrap.LoadConfigFile(layer)
+	if err != nil {
+		t.Fatalf("load layer: %v", err)
+	}
+	if saved.Provider != "proxy" || saved.ModelName != "writer-model" {
+		t.Fatalf("selection not persisted: %#v", saved)
+	}
+	if len(saved.Providers) != 0 {
+		t.Fatalf("selection patch leaked provider credentials into book layer: %#v", saved.Providers)
+	}
+	if err := h.SetRoleThinking("writer", "high"); err != nil {
+		t.Fatalf("set thinking: %v", err)
+	}
+	saved, err = bootstrap.LoadConfigFile(layer)
+	if err != nil {
+		t.Fatalf("load layer: %v", err)
+	}
+	if saved.Roles["writer"].ReasoningEffort != "high" {
+		t.Fatalf("role thinking not persisted: %#v", saved.Roles)
+	}
+	if saved.Roles["writer"].Provider != "" || saved.Roles["writer"].Model != "" {
+		t.Fatalf("thinking patch should not clone inherited role model: %#v", saved.Roles["writer"])
+	}
+}

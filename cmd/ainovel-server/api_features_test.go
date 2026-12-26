@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/voocel/ainovel-cli/internal/bootstrap"
 	"github.com/voocel/ainovel-cli/internal/domain"
 	storepkg "github.com/voocel/ainovel-cli/internal/store"
 )
@@ -156,5 +158,76 @@ func TestGuardAllowsQueryTokenOnlyForEventStreams(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("ordinary API must not accept query token, got %d", rec.Code)
+	}
+}
+
+func TestModelsRouteExposesPresetsJSONSchemaAndBookConfigPath(t *testing.T) {
+	ws := t.TempDir()
+	base := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(base, ".ainovel"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tr := true
+	cfg := bootstrap.Config{
+		Provider: "openai", ModelName: "gpt-4o", Style: "default",
+		Providers: map[string]bootstrap.ProviderConfig{"openai": {
+			APIKey: "sk-test",
+			Models: []bootstrap.ModelConfig{{Name: "gpt-4o", ContextWindow: 128000, JSONSchema: &tr}},
+		}},
+	}
+	if err := bootstrap.SaveConfig(filepath.Join(base, ".ainovel", "config.json"), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(ws, "book-a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := NewRegistry(ws, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	reg.registerFeatureRoutes(mux)
+	req := httptest.NewRequest(http.MethodGet, "/api/projects/book-a/models", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("models status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			ConfigPath string `json:"config_path"`
+			Providers  []struct {
+				Name   string `json:"name"`
+				Models []struct {
+					Name          string `json:"name"`
+					JSONSchema    *bool  `json:"json_schema"`
+					ContextWindow int    `json:"context_window"`
+				} `json:"models"`
+			} `json:"providers"`
+			Presets []struct {
+				Name string `json:"name"`
+			} `json:"presets"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	wantPath := filepath.Join(ws, "book-a", ".ainovel", "config.json")
+	if !out.OK || out.Data.ConfigPath != wantPath {
+		t.Fatalf("config_path=%q want %q body=%s", out.Data.ConfigPath, wantPath, rec.Body.String())
+	}
+	if len(out.Data.Providers) != 1 || len(out.Data.Providers[0].Models) != 1 ||
+		out.Data.Providers[0].Models[0].JSONSchema == nil || !*out.Data.Providers[0].Models[0].JSONSchema {
+		t.Fatalf("provider json_schema lost: %+v", out.Data.Providers)
+	}
+	foundPreset := false
+	for _, preset := range out.Data.Presets {
+		if preset.Name == "openrouter" {
+			foundPreset = true
+		}
+	}
+	if !foundPreset {
+		t.Fatalf("presets missing openrouter: %+v", out.Data.Presets)
 	}
 }

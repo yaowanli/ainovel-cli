@@ -196,6 +196,10 @@ func New(cfg bootstrap.Config, bundle assets.Bundle, options ...NewOption) (*Hos
 		})
 	store.Signals.ClearStaleSignals()
 
+	configPath := bootstrap.EffectiveConfigPath()
+	if opts.configPath != "" {
+		configPath = opts.configPath
+	}
 	h := &Host{
 		cfg:             cfg,
 		bundle:          bundle,
@@ -209,7 +213,7 @@ func New(cfg bootstrap.Config, bundle assets.Bundle, options ...NewOption) (*Hos
 		rulesOpts:       rulesOpts,
 		usage:           usage,
 		usageCancel:     usageCancel,
-		configPath:      bootstrap.EffectiveConfigPath(),
+		configPath:      configPath,
 		logCleanup:      logCleanup,
 		fileLogErr:      fileLogErr,
 		events:          make(chan Event, 100),

@@ -312,6 +312,23 @@ func SaveProviderConfig(path string, provider string, pc ProviderConfig) error {
 	return SaveConfig(path, target)
 }
 
+// UpdateConfig 读取目标配置层（不存在视为空配置），应用 mutate 后原子写回。
+// 用于只改本层覆盖字段（默认模型、角色选择、推理强度等），避免把上层合并出的
+// 凭证/模型库整份复制到当前层（尤其是多项目服务端把每本书写成独立配置层时）。
+func UpdateConfig(path string, mutate func(*Config) error) error {
+	target, found, err := loadOptionalJSON(path)
+	if err != nil {
+		return err
+	}
+	if !found {
+		target = Config{}
+	}
+	if err := mutate(&target); err != nil {
+		return err
+	}
+	return SaveConfig(path, target)
+}
+
 // stripJSONComments 去除 JSON 中的 // 行注释，跟踪引号状态避免误删字符串内容。
 func stripJSONComments(data []byte) []byte {
 	out := make([]byte, 0, len(data))

@@ -575,12 +575,23 @@ func (p *Project) Models(ctx context.Context) (any, error) {
 		for _, prov := range cfg.Providers {
 			models := make([]map[string]any, 0, len(prov.Models))
 			for _, m := range prov.Models {
-				models = append(models, map[string]any{"name": m.Name, "context_window": m.ContextWindow})
+				row := map[string]any{"name": m.Name, "context_window": m.ContextWindow}
+				if m.JSONSchema != nil {
+					row["json_schema"] = *m.JSONSchema
+				}
+				models = append(models, row)
 			}
 			providers = append(providers, map[string]any{
 				"name": prov.Name, "type": prov.Type, "api": prov.API, "base_url": prov.BaseURL,
 				"models": models, "has_api_key": prov.HasAPIKey, "api_key_hint": prov.APIKeyHint,
 				"requires_api_key": prov.RequiresAPIKey,
+			})
+		}
+		presets := make([]map[string]any, 0)
+		for _, preset := range bootstrap.ProviderPresets() {
+			presets = append(presets, map[string]any{
+				"name": preset.Name, "label": preset.Label, "base_url": preset.BaseURL,
+				"need_type": preset.NeedType, "api_key_optional": preset.APIKeyOptional,
 			})
 		}
 		roles := []string{"default", "writer", "polisher", "editor", "architect_short", "architect_long",
@@ -599,6 +610,7 @@ func (p *Project) Models(ctx context.Context) (any, error) {
 		return map[string]any{
 			"providers": providers, "default_provider": cfg.DefaultProvider,
 			"default_model": cfg.DefaultModel, "config_path": cfg.ConfigPath, "roles": roleInfo,
+			"presets": presets,
 		}, nil
 	})
 }
@@ -613,6 +625,7 @@ type configureModelRequest struct {
 	APIKeyAction string                  `json:"api_key_action"`
 	APIKey       string                  `json:"api_key"`
 	ModelTest    string                  `json:"test_model"`
+	TestOnly     bool                    `json:"test_only"`
 }
 
 func (p *Project) ConfigureModel(ctx context.Context, req configureModelRequest) (any, error) {
@@ -624,6 +637,16 @@ func (p *Project) ConfigureModel(ctx context.Context, req configureModelRequest)
 		draft := host.ModelConfigurationDraft{
 			Provider: req.Provider, Type: req.Type, API: req.API, BaseURL: req.BaseURL,
 			Models: req.Models, Renames: req.Renames, APIKeyAction: action, APIKey: req.APIKey,
+		}
+		if req.TestOnly {
+			modelName := strings.TrimSpace(req.ModelTest)
+			if modelName == "" {
+				return nil, fmt.Errorf("测试连接需要指定模型")
+			}
+			if err := h.TestModelConnection(ctx, draft, modelName); err != nil {
+				return nil, err
+			}
+			return map[string]any{"ok": true, "tested": true, "model": modelName}, nil
 		}
 		if strings.TrimSpace(req.ModelTest) != "" {
 			if err := h.TestModelConnection(ctx, draft, req.ModelTest); err != nil {

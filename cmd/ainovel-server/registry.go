@@ -542,7 +542,10 @@ func (p *Project) openLocked() error {
 		HomeRulesDir:    rules.DefaultHomeRulesDir(),
 		ProjectRulesDir: rules.DefaultProjectRulesDir(p.Dir),
 	}
-	h, err := host.New(cfg, bundle, host.WithUserRulesOptions(ruleOpts))
+	// 配置写回每本书自己的项目层（与读取优先级 全局→base→项目 一致），
+	// 否则多项目共享 cwd 会把 A 书的模型切换写进公共基底。
+	configPath := filepath.Join(p.Dir, ".ainovel", "config.json")
+	h, err := host.New(cfg, bundle, host.WithUserRulesOptions(ruleOpts), host.WithConfigPath(configPath))
 	if err != nil {
 		p.stateMu.Lock()
 		p.lastErr = err.Error()

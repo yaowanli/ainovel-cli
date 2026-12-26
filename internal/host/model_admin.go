@@ -46,10 +46,14 @@ func (h *Host) SwitchModel(role, provider, model string) error {
 	if provider == "" || model == "" {
 		return fmt.Errorf("provider and model are required")
 	}
+	role = strings.ToLower(strings.TrimSpace(role))
+	if role == "" {
+		role = "default"
+	}
 	if err := h.models.Swap(role, provider, model); err != nil {
 		return err
 	}
-	if role == "" || role == "default" {
+	if role == "default" {
 		h.cfg.Provider = provider
 		h.cfg.ModelName = model
 	} else {
@@ -62,8 +66,24 @@ func (h *Host) SwitchModel(role, provider, model string) error {
 		h.cfg.Roles[role] = rc
 	}
 	// 换模型不改动已存的推理强度意图：只在下发时按新模型能力钳制。
+	// 只往目标配置层写选择字段：目标层可能只是项目级覆盖，不能把上层合并出的
+	// 其它 Provider 凭证整份复制进来（多项目服务端每本书各有一份配置层）。
 	if h.configPath != "" {
-		if err := bootstrap.SaveConfig(h.configPath, h.cfg); err != nil {
+		if err := bootstrap.UpdateConfig(h.configPath, func(target *bootstrap.Config) error {
+			if role == "default" {
+				target.Provider = provider
+				target.ModelName = model
+				return nil
+			}
+			if target.Roles == nil {
+				target.Roles = make(map[string]bootstrap.RoleConfig)
+			}
+			rc := target.Roles[role]
+			rc.Provider = provider
+			rc.Model = model
+			target.Roles[role] = rc
+			return nil
+		}); err != nil {
 			slog.Warn("保存配置失败", "module", "host", "err", err)
 		}
 	}
@@ -167,8 +187,11 @@ func (h *Host) SetRoleThinking(role, level string) error {
 		return err
 	}
 	role = strings.ToLower(strings.TrimSpace(role))
+	if role == "" {
+		role = "default"
+	}
 	// 存储保留原始意图：直接持久化用户选定的强度，钳制只在下发(applyThinkingLocked)时按模型能力发生。
-	if role == "" || role == "default" {
+	if role == "default" {
 		h.cfg.ReasoningEffort = string(parsed)
 	} else {
 		if h.cfg.Roles == nil {
@@ -179,7 +202,19 @@ func (h *Host) SetRoleThinking(role, level string) error {
 		h.cfg.Roles[role] = rc
 	}
 	if h.configPath != "" {
-		if err := bootstrap.SaveConfig(h.configPath, h.cfg); err != nil {
+		if err := bootstrap.UpdateConfig(h.configPath, func(target *bootstrap.Config) error {
+			if role == "default" {
+				target.ReasoningEffort = string(parsed)
+				return nil
+			}
+			if target.Roles == nil {
+				target.Roles = make(map[string]bootstrap.RoleConfig)
+			}
+			rc := target.Roles[role]
+			rc.ReasoningEffort = string(parsed)
+			target.Roles[role] = rc
+			return nil
+		}); err != nil {
 			slog.Warn("保存配置失败", "module", "host", "err", err)
 		}
 	}

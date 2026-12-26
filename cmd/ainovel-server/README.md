@@ -28,18 +28,26 @@
 不可能被两个实例同时打开**（TUI 开着的时候服务端会拿到 `ErrBookInUse`，这正是
 期望行为），不同目录则完全隔离。
 
-## 相对上游的两处改动
+## 相对上游的几处改动
 
-两处都是**加性**的，不改既有行为，方便后续 rebase 上游：
+都是**加性**的，不改既有行为，方便后续 rebase 上游：
 
 1. `internal/bootstrap/configfile.go`
    - `LoadConfigFor(projectDir)`：把"项目级配置"从进程 cwd 换成显式目录。
    - `LoadConfigForLayers(baseDir, projectDir)`：三层合并
      `~/.ainovel/config.json` → `<baseDir>/.ainovel/config.json` → `<projectDir>/.ainovel/config.json`。
      服务端把自己的配置目录当基底，所有项目共享凭证与默认模型。
+   - `UpdateConfig(path, mutate)`：只对目标配置层做覆盖字段补丁的原子写回，避免把合并后的上层凭证复制进项目层。
 2. `internal/host/options.go`
    - `WithUserRulesOptions(rules.LoadOptions)`：用户规则来源目录可注入。
      默认的 `rules.DefaultOptions()` 绑定进程 cwd，一个进程 N 本书时必须按项目目录注入。
+   - `WithConfigPath(path)`：模型/Provider 配置的写回目标可注入。
+     多项目服务端按项目目录写回 `<projectDir>/.ainovel/config.json`；`SwitchModel` / `SetRoleThinking`
+     只补丁默认模型、角色模型、推理强度字段，不复制其它 Provider 凭证。
+3. `internal/bootstrap` / `internal/webui`
+   - 内置 `opencode-go`、`opencode` Provider 及稳定 `x-opencode-session` 注入。
+   - Web「模型」页支持多 Provider 预设新增/编辑、模型库编辑、按角色切换与连接测试；
+     `/models` 额外返回 `presets` 与模型 `json_schema`，`/configure-model` 支持 `test_only`。
 
 ## 运行
 
@@ -65,6 +73,30 @@ go build -o ../bin/ainovel-server ./cmd/ainovel-server
 | `-v` | `false` | 调试日志 |
 
 打开 <http://127.0.0.1:8787> 即是控制台。
+
+## Web 控制台：模型 / Provider 使用说明
+
+右侧切到「模型」标签页即可管理多供应商模型，无需改配置文件或重启：
+
+1. **角色模型**：先选角色（`default` / `writer` / `editor` / `polisher` 等），再选 Provider 与该 Provider 下的模型，点「切换模型」立即热生效；界面会显示当前模型是继承哪个角色还是显式配置。推理强度用 `m-thinking` 输入框 + 「设置推理强度」单独设置。
+2. **新增 Provider**：在「Provider 管理」顶部选预设（OpenRouter / Anthropic / Gemini / OpenAI / **OpenCode Go** / **OpenCode Console** / DeepSeek / Qwen / GLM / Grok / Ollama / Bedrock / Custom Proxy），点「新增」自动填入 `base_url` 和可编辑的 `provider key`。
+3. **编辑/查看 Provider**：已配置的 Provider 以卡片列出（默认标记、模型数量、Key 脱敏提示、Base URL、模型名），点卡片载入表单；保存后列表即时刷新。
+4. **模型库 JSON**：`models` 填 JSON 数组，每项至少 `{"name":"..."}`，可选 `context_window`、`json_schema`；例如：
+   ```json
+   [{"name":"glm-5.3","context_window":1000000},{"name":"kimi-k3","context_window":1048576}]
+   ```
+5. **API Key**：编辑已有 Provider 时留空 + `keep` 保持原值；输入新 Key 自动切到 `replace`；选 `clear` 清除。新 Provider 默认 `replace`，必填 Provider 不填 Key 会被拒绝保存。
+6. **测试连接**：点「测试连接」使用当前表单草稿和列表第一个模型发最小请求，只测试不保存（`POST /configure-model` 带 `test_only:true`）。
+7. **写回位置**：Provider 定义与模型选择写入当前书目录 `<projectDir>/.ainovel/config.json`；`<base>/.ainovel/config.json` 与 `~/.ainovel/config.json` 作为共享基底继承。切换默认模型只补丁 `provider`/`model` 字段，不复制基底里的其它凭证；手工改配置后需重启服务加载。
+
+### OpenCode Go 配置
+
+1. 「Provider 管理」预设选 **OpenCode Go（opencode-go）** → 「新增」，`base_url` 已默认为 `https://opencode.ai/inference/go/openai/v1`。
+2. 填 OpenCode Console 创建的 API Key（`oc_sk_...`）。
+3. `models JSON` 填所需模型，例如 `[{"name":"glm-5.3","context_window":1000000}]`；可用模型见 `https://opencode.ai/inference/go/v1/models`。
+4. 点「保存 Provider」→ 回「角色模型」选择 `opencode-go` 和目标模型 → 「切换模型」。
+
+服务端会自动为该 Provider 请求注入稳定 `x-opencode-session`（按书输出目录派生，重启不变；用户 `extra.headers` 显式配置优先）以及 `User-Agent: ainovel-cli/1.0`，无需手工填写请求头。
 
 ## HTTP API
 
@@ -101,8 +133,8 @@ go build -o ../bin/ainovel-server ./cmd/ainovel-server
 | POST | `/api/projects/{id}/simulate` | 仿写画像 / 风格 skill / 画像导入 |
 | POST | `/api/projects/{id}/import` | 外部小说语义导入 |
 | POST | `/api/projects/{id}/fork` | 整本重写/版本分支 |
-| GET | `/api/projects/{id}/models` | 脱敏模型配置、Provider 与角色模型 |
-| POST | `/api/projects/{id}/configure-model` | 新增/修改 Provider 与模型库 |
+| GET | `/api/projects/{id}/models` | 脱敏模型配置、Provider（含模型库与 `json_schema`）、角色模型及可选 Provider `presets` |
+| POST | `/api/projects/{id}/configure-model` | 新增/修改 Provider 与模型库；带 `test_only:true` + `test_model` 时仅测试连接不保存 |
 | GET | `/api/events` | **SSE**：全部项目的快照变化（列表页只订阅这一路） |
 
 所有控制类端点在引擎状态不允许时返回 `409` + 上游的原始中文错误文案——
